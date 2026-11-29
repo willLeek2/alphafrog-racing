@@ -1,9 +1,12 @@
 package world.willfrog.racing.server.usage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
@@ -25,6 +28,18 @@ class ExperimentUsageServiceTest {
             }
         }
         assertEquals(0, sameMethods);
+    }
+
+    @Test
+    void feedbackSqlMatchesAlivePartialUniqueIndex() throws Exception {
+        Method findFeedback = ExperimentUsageMapper.class.getDeclaredMethod("findFeedback", String.class);
+        String findSql = String.join("\n", findFeedback.getAnnotation(Select.class).value());
+        assertTrue(findSql.contains("deleted_at IS NULL"));
+
+        Method insertFeedback = ExperimentUsageMapper.class.getDeclaredMethod(
+                "insertFeedbackIfAbsent", String.class, String.class, String.class);
+        String insertSql = String.join("\n", insertFeedback.getAnnotation(Insert.class).value());
+        assertTrue(insertSql.contains("ON CONFLICT (usage_id) WHERE deleted_at IS NULL"));
     }
 
     private static final class NoopTransactions extends AbstractPlatformTransactionManager {

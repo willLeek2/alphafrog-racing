@@ -66,13 +66,18 @@ public interface ExperimentUsageMapper {
             SELECT feedback_id::text AS "feedbackId", result_json::text AS "resultJson"
             FROM racing_experiment_result_feedback
             WHERE usage_id = CAST(#{usageId} AS uuid)
+              AND deleted_at IS NULL
             """)
     FeedbackRow findFeedback(@Param("usageId") String usageId);
 
+    /**
+     * ON CONFLICT 谓词必须与部分唯一索引 racing_experiment_result_feedback_alive
+     * （usage_id WHERE deleted_at IS NULL）一致；部署后在验证库核对。
+     */
     @Insert("""
             INSERT INTO racing_experiment_result_feedback (feedback_id, usage_id, result_json)
             VALUES (CAST(#{feedbackId} AS uuid), CAST(#{usageId} AS uuid), CAST(#{resultJson} AS jsonb))
-            ON CONFLICT (usage_id) DO NOTHING
+            ON CONFLICT (usage_id) WHERE deleted_at IS NULL DO NOTHING
             """)
     int insertFeedbackIfAbsent(@Param("feedbackId") String feedbackId, @Param("usageId") String usageId,
             @Param("resultJson") String resultJson);
