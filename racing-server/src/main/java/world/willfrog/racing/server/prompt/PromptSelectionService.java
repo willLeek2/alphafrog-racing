@@ -159,7 +159,7 @@ public class PromptSelectionService {
         var actualSource = value.getSource();
         var experiment = PromptExperimentSource.newBuilder().setExperimentId(experimentId)
                 .setValueSource(actualSource);
-        long defaultRevision = ordinary.getRevision();
+        long defaultRevision;
         if (actualSource.getKind() == ValueSourceKind.ORDINARY_DEFAULT) {
             var original = parseEvaluation(actualSource.getBusinessDefaultSourceJson(), PromptSetDefault.newBuilder()).build();
             require(original.getScope().equals(ordinary.getScope())
@@ -167,11 +167,12 @@ public class PromptSelectionService {
                             && original.getVersion().equals(selected.getPromptSetVersion())
                             && original.getRevision() > 0,
                     "PROMPT_SOURCE_MISMATCH", "实验普通默认与已保存的默认集合来源不一致");
-            defaultRevision = original.getRevision();
+            defaultRevision = defaultRevisionForExperimentOrigin(actualSource.getKind(), original.getRevision());
         } else {
             require(actualSource.getKind() == ValueSourceKind.EXPERIMENT
                             || actualSource.getKind() == ValueSourceKind.ENDED_FIXED,
                     "PROMPT_SOURCE_MISMATCH", "整组实验缺少实际取值来源");
+            defaultRevision = defaultRevisionForExperimentOrigin(actualSource.getKind(), ordinary.getRevision());
         }
         if (actualSource.getKind() == ValueSourceKind.ENDED_FIXED) {
             require(value.getAssignmentId().isEmpty(), "PROMPT_SOURCE_MISMATCH", "结束固定集合不能携带分配编号");
@@ -187,6 +188,13 @@ public class PromptSelectionService {
                 .setBusinessName(ordinary.getBusinessName()).setDefaultRevision(defaultRevision)
                 .setExperiment(experiment).build();
         return new ResolvedSetChoice(selected, origin);
+    }
+
+    /**
+     * 实验候选和结束固定集合不能携带普通默认修订号；普通默认才写真实修订。
+     */
+    static long defaultRevisionForExperimentOrigin(ValueSourceKind kind, long ordinaryRevision) {
+        return kind == ValueSourceKind.ORDINARY_DEFAULT ? ordinaryRevision : 0L;
     }
 
     private static PromptSelectionOrigin ordinaryOrigin(PromptScope scope, long revision, String business) {

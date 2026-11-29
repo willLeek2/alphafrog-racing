@@ -78,7 +78,10 @@ public class LaneCreationService {
         text(request.getCreationId(), "creation_id");
         text(request.getBusinessKey(), "business_key");
         require(request.hasVersion(), "INVALID_ARGUMENT", "覆盖需要明确的集合版本");
-        LaneCreation creation = ensureActive(environment, request.getLaneName(), request.getCreationId());
+        ensureActive(environment, request.getLaneName(), request.getCreationId());
+        LaneCreation creation = repository.lock(environment, request.getCreationId());
+        require(creation != null, "STORAGE_ERROR", "泳道创建编号写入未确认");
+        require(!"CLOSED".equals(creation.status()), "LANE_CREATION_CLOSED", "该泳道创建编号已关闭");
         require(creation.laneName().equals(request.getLaneName()), "LANE_CREATION_NAME_MISMATCH",
                 "覆盖的泳道名称必须与该创建编号已登记的名称相同");
         require(prompts.setVersion(request.getVersion(), true) != null,

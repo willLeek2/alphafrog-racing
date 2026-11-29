@@ -8,6 +8,7 @@ import java.lang.reflect.Proxy;
 import org.junit.jupiter.api.Test;
 import world.willfrog.racing.idl.PromptSelection;
 import world.willfrog.racing.idl.RacingError;
+import world.willfrog.racing.idl.ValueSourceKind;
 import world.willfrog.racing.idl.ResolvePromptSelectionRequest;
 import world.willfrog.racing.idl.RootIdentity;
 import world.willfrog.racing.idl.RuntimeCallContext;
@@ -48,6 +49,16 @@ class PromptSelectionServiceTest {
                 () -> service.resolve(call("main-beta", "main-beta"), request()));
         assertEquals("INVALID_ARGUMENT", failure.error().getCode());
         assertEquals(0, lanes.ensureActiveCalls);
+    }
+
+    @Test
+    void experimentCandidateAndEndedFixedOriginUseZeroDefaultRevision() {
+        assertEquals(0, PromptSelectionService.defaultRevisionForExperimentOrigin(
+                ValueSourceKind.EXPERIMENT, 7));
+        assertEquals(0, PromptSelectionService.defaultRevisionForExperimentOrigin(
+                ValueSourceKind.ENDED_FIXED, 7));
+        assertEquals(7, PromptSelectionService.defaultRevisionForExperimentOrigin(
+                ValueSourceKind.ORDINARY_DEFAULT, 7));
     }
 
     @Test

@@ -4,9 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
 import org.junit.jupiter.api.Test;
 import world.willfrog.racing.idl.CloseLaneCreationRequest;
 import world.willfrog.racing.idl.LaneCreationRecord;
+import world.willfrog.racing.idl.PromptLaneOverlay;
+import world.willfrog.racing.idl.PromptSetVersion;
+import world.willfrog.racing.idl.PromptSetVersionRef;
+import world.willfrog.racing.idl.SetPromptLaneOverlayRequest;
+import world.willfrog.racing.server.prompt.PromptRepository;
 import world.willfrog.racing.idl.RootIdentity;
 import world.willfrog.racing.idl.RuntimeCallContext;
 import world.willfrog.racing.idl.RuntimeIdentity;
@@ -64,6 +70,29 @@ class LaneCreationServiceTest {
     }
 
     @Test
+    void setOverlayRejectsWhenLockSeesClosedAfterEnsureActive() throws Exception {
+        FakeRepository repository = new FakeRepository();
+        repository.current = new LaneCreation("beta", "lane-a", "creation-1", "ACTIVE");
+        repository.lockResult = new LaneCreation("beta", "lane-a", "creation-1", "CLOSED");
+        LaneCreationService service = new LaneCreationService(repository, prompts(), null, null);
+        PromptBusinessException failure = assertThrows(PromptBusinessException.class,
+                () -> service.setOverlay(call("lane-a", "main-beta"), overlayRequest()));
+        assertEquals("LANE_CREATION_CLOSED", failure.error().getCode());
+        assertEquals(1, repository.lockCalls);
+        assertEquals(0, repository.insertOverlayCalls);
+    }
+
+    @Test
+    void setOverlayLocksCreationBeforeInsert() throws Exception {
+        FakeRepository repository = new FakeRepository();
+        LaneCreationService service = new LaneCreationService(repository, prompts(), null, null);
+        PromptLaneOverlay saved = service.setOverlay(call("lane-a", "main-beta"), overlayRequest());
+        assertEquals(1, saved.getRevision());
+        assertEquals(1, repository.lockCalls);
+        assertEquals(1, repository.insertOverlayCalls);
+    }
+
+    @Test
     void rejectClosedOnlineThrowsForClosedLaneAndSkipsPrimary() throws Exception {
         FakeRepository repository = new FakeRepository();
         repository.current = new LaneCreation("beta", "lane-a", "creation-1", "CLOSED");
@@ -85,6 +114,27 @@ class LaneCreationServiceTest {
         LaneCreationService service = new LaneCreationService(repository, null, null, null);
         service.rejectClosedOnline(call("lane-a", "main-beta"));
         assertEquals(1, repository.findCalls);
+    }
+
+    private static SetPromptLaneOverlayRequest overlayRequest() {
+        return SetPromptLaneOverlayRequest.newBuilder()
+                .setEnvironment("beta").setLaneName("lane-a").setCreationId("creation-1")
+                .setBusinessKey("alphafrog.agent").setExpectedRevision(0)
+                .setVersion(PromptSetVersionRef.newBuilder()
+                        .setPromptSetId("set-1").setVersion(1).build())
+                .build();
+    }
+
+    private static PromptRepository prompts() {
+        return (PromptRepository) Proxy.newProxyInstance(
+                PromptRepository.class.getClassLoader(),
+                new Class<?>[] {PromptRepository.class},
+                (proxy, method, args) -> {
+                    if ("setVersion".equals(method.getName())) {
+                        return PromptSetVersion.getDefaultInstance();
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
     }
 
     private static AuthorizedCall call(String ownerRouteTag, String platformRouteTag) throws Exception {
@@ -110,10 +160,13 @@ class LaneCreationServiceTest {
 
     private static final class FakeRepository extends LaneCreationRepository {
         private LaneCreation current;
+        private LaneCreation lockResult;
+        private PromptLaneOverlay overlay;
         private int insertActiveCalls;
         private int insertClosedCalls;
         private int findCalls;
         private int lockCalls;
+        private int insertOverlayCalls;
         private int auditCalls;
         private String lastAuditAction;
 
@@ -124,7 +177,7 @@ class LaneCreationServiceTest {
         @Override
         public LaneCreation lock(String environment, String creationId) {
             lockCalls++;
-            return current;
+            return lockResult != null ? lockResult : current;
         }
 
         @Override
@@ -158,6 +211,22 @@ class LaneCreationServiceTest {
                 String actor, String detailJson) {
             auditCalls++;
             lastAuditAction = action;
+        }
+
+        @Override
+        public PromptLaneOverlay lockOverlay(String environment, String laneName, String creationId, String businessKey) {
+            return overlay;
+        }
+
+        @Override
+        public PromptLaneOverlay getOverlay(String environment, String laneName, String creationId, String businessKey) {
+            return overlay;
+        }
+
+        @Override
+        public void insertOverlay(PromptLaneOverlay value) {
+            insertOverlayCalls++;
+            overlay = value;
         }
     }
 }
