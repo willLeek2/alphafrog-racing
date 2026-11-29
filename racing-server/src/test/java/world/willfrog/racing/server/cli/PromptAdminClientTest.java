@@ -25,8 +25,11 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import world.willfrog.racing.idl.CorrectExperimentResultReply;
 import world.willfrog.racing.idl.CreatePromptRequest;
+import world.willfrog.racing.idl.DeleteExperimentResultReply;
 import world.willfrog.racing.idl.ExperimentRecord;
+import world.willfrog.racing.idl.ExperimentResultAccepted;
 import world.willfrog.racing.idl.ExperimentRecordReply;
 import world.willfrog.racing.idl.ExperimentResultSummary;
 import world.willfrog.racing.idl.PromptDetails;
@@ -38,6 +41,7 @@ import world.willfrog.racing.idl.RuntimeIdentity;
 import world.willfrog.racing.idl.SetPromptLaneOverlayRequest;
 import world.willfrog.racing.idl.SummarizeExperimentResultReply;
 import world.willfrog.racing.idl.SummarizeExperimentResultRequest;
+import world.willfrog.racing.idl.SupplementExperimentResultReply;
 import world.willfrog.racing.idl.TargetIdentity;
 
 class PromptAdminClientTest {
@@ -320,9 +324,33 @@ class PromptAdminClientTest {
         assertTrue(captured.stdout().contains("CloseLaneCreation"));
         assertTrue(captured.stdout().contains("QueryExperimentResult"));
         assertTrue(captured.stdout().contains("SummarizeExperimentResult"));
+        assertTrue(captured.stdout().contains("SupplementExperimentResult"));
+        assertTrue(captured.stdout().contains("CorrectExperimentResult"));
+        assertTrue(captured.stdout().contains("DeleteExperimentResult"));
         assertTrue(captured.stdout().contains("ReadAssignmentHistory"));
         assertTrue(captured.stdout().contains("ReadPromptSetVersionHistory"));
         assertTrue(captured.stdout().contains("ReadPromptVersionHistory"));
+    }
+
+    @Test
+    void experimentResultMutationOperationsAreRegistered(@TempDir Path dir) throws Exception {
+        Path request = dir.resolve("result.json");
+        JSON.writeValue(request.toFile(), Map.of(
+                "environment", "beta",
+                "scopeInstanceId", "scope-1",
+                "usageId", "usage-1"));
+        Fake fake = new Fake();
+        for (String operation : List.of(
+                "SupplementExperimentResult", "CorrectExperimentResult", "DeleteExperimentResult")) {
+            Captured captured = capture(() -> PromptAdminClient.run(new String[]{
+                    "--operation", operation, "--request", request.toString()}, factory(fake)));
+            assertEquals(0, captured.code(), captured.stderr() + captured.stdout());
+            assertEquals("", captured.stderr());
+        }
+        assertEquals(
+                List.of("SupplementExperimentResult", "CorrectExperimentResult", "DeleteExperimentResult"),
+                fake.operations);
+        assertEquals(3, fake.opened);
     }
 
     @Test
@@ -491,6 +519,21 @@ class PromptAdminClientTest {
             if (request instanceof SummarizeExperimentResultRequest) {
                 return SummarizeExperimentResultReply.newBuilder()
                         .setSummary(ExperimentResultSummary.getDefaultInstance())
+                        .build();
+            }
+            if ("SupplementExperimentResult".equals(operation)) {
+                return SupplementExperimentResultReply.newBuilder()
+                        .setAccepted(ExperimentResultAccepted.getDefaultInstance())
+                        .build();
+            }
+            if ("CorrectExperimentResult".equals(operation)) {
+                return CorrectExperimentResultReply.newBuilder()
+                        .setAccepted(ExperimentResultAccepted.getDefaultInstance())
+                        .build();
+            }
+            if ("DeleteExperimentResult".equals(operation)) {
+                return DeleteExperimentResultReply.newBuilder()
+                        .setAccepted(ExperimentResultAccepted.getDefaultInstance())
                         .build();
             }
             return ExperimentRecordReply.newBuilder()

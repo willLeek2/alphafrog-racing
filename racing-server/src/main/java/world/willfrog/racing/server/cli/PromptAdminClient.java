@@ -84,6 +84,9 @@ public final class PromptAdminClient {
             Map.entry("ListExperiments", ListExperimentsRequest.class),
             Map.entry("QueryExperimentResult", QueryExperimentResultRequest.class),
             Map.entry("SummarizeExperimentResult", SummarizeExperimentResultRequest.class),
+            Map.entry("SupplementExperimentResult", SupplementExperimentResultRequest.class),
+            Map.entry("CorrectExperimentResult", CorrectExperimentResultRequest.class),
+            Map.entry("DeleteExperimentResult", DeleteExperimentResultRequest.class),
             Map.entry("ReadAssignmentHistory", ReadAssignmentHistoryRequest.class),
             Map.entry("ReadPromptSetVersionHistory", ReadPromptSetVersionHistoryRequest.class),
             Map.entry("ReadPromptVersionHistory", ReadPromptVersionHistoryRequest.class));
