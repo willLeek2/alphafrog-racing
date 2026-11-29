@@ -44,6 +44,7 @@ public class PromptSelectionService {
 
     public PromptSelection resolve(AuthorizedCall call, ResolvePromptSelectionRequest request) {
         require(call.context().hasRoot(), "INVALID_ARGUMENT", "选择需要根运行身份");
+        laneCreations.rejectClosedOnline(call);
         text(request.getSelectionKey(), "selection_key");
         var existing = repository.selection(call.context(), null, request.getSelectionKey());
         if (existing != null) {
@@ -53,9 +54,11 @@ public class PromptSelectionService {
         }
         String laneName = CallerTraffic.laneName(call);
         String creationId = CallerTraffic.creationId(call);
-        text(laneName, "root.owner_route_tag");
-        text(creationId, "root.owner_scope_instance_id");
-        laneCreations.ensureActive(call.actualTarget().getEnvironment(), laneName, creationId);
+        if (!CallerTraffic.isPrimaryEnvironment(call)) {
+            text(laneName, "root.owner_route_tag");
+            text(creationId, "root.owner_scope_instance_id");
+            laneCreations.ensureActive(call.actualTarget().getEnvironment(), laneName, creationId);
+        }
         PromptTargetRef selected;
         PromptSelectionOrigin origin;
         if (request.hasPromptDefault()) {
@@ -101,8 +104,9 @@ public class PromptSelectionService {
         var choice = request.getPromptSetDefault();
         read(call, choice.getScope());
         text(choice.getBusinessName(), "business_name");
-        PromptLaneOverlay overlay = laneCreations.findOverlay(call.actualTarget().getEnvironment(),
-                laneName, creationId, choice.getBusinessName());
+        PromptLaneOverlay overlay = CallerTraffic.isPrimaryEnvironment(call) ? null
+                : laneCreations.findOverlay(call.actualTarget().getEnvironment(),
+                        laneName, creationId, choice.getBusinessName());
         ResolvedSetChoice resolved;
         if (overlay != null) {
             PromptSetDefault overlayDefault = PromptSetDefault.newBuilder()
@@ -207,6 +211,7 @@ public class PromptSelectionService {
 
     @Transactional(readOnly = true)
     public PromptSelection get(AuthorizedCall call, GetPromptSelectionRequest request) {
+        laneCreations.rejectClosedOnline(call);
         PromptSelection value = getStoredForSource(call, request);
         validate(call, value);
         return value;

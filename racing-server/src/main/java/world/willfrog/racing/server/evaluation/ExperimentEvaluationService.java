@@ -13,6 +13,7 @@ import world.willfrog.racing.idl.ValueSource;
 import world.willfrog.racing.idl.ValueSourceKind;
 import world.willfrog.racing.server.configuration.ExperimentConfigurationService;
 import world.willfrog.racing.server.lane.CallerTraffic;
+import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.security.AuthorizedCall;
 import world.willfrog.racing.server.security.RacingServiceException;
 
@@ -22,14 +23,16 @@ public final class ExperimentEvaluationService {
     private final ExperimentAssignmentRepository assignments;
     private final ExperimentConfigurationService configurations;
     private final ExperimentValueDecision decisions;
+    private final LaneCreationService laneCreations;
     private final TransactionTemplate transaction;
 
     public ExperimentEvaluationService(ExperimentAssignmentRepository assignments,
             ExperimentConfigurationService configurations, ExperimentValueDecision decisions,
-            PlatformTransactionManager transactions) {
+            LaneCreationService laneCreations, PlatformTransactionManager transactions) {
         this.assignments = assignments;
         this.configurations = configurations;
         this.decisions = decisions;
+        this.laneCreations = laneCreations;
         this.transaction = new TransactionTemplate(transactions);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -37,6 +40,7 @@ public final class ExperimentEvaluationService {
 
     public EvaluationValue evaluate(AuthorizedCall call, EvaluateRequest request) {
         if (request == null || !call.context().hasRoot()) throw invalid();
+        laneCreations.rejectClosedOnline(call);
         ExperimentBucket.EvaluationKey key;
         try {
             var root = call.context().getRoot();

@@ -28,8 +28,16 @@ public class LaneCreationRepository {
         return creation(mapper.lockCreation(environment, creationId));
     }
 
+    public LaneCreation find(String environment, String creationId) {
+        return creation(mapper.findCreation(environment, creationId));
+    }
+
     public boolean insertActive(String environment, String laneName, String creationId) {
         return mapper.insertActive(environment, laneName, creationId) == 1;
+    }
+
+    public boolean insertClosed(String environment, String laneName, String creationId) {
+        return mapper.insertClosed(environment, laneName, creationId) == 1;
     }
 
     public int closeActive(String environment, String creationId) {
@@ -143,5 +151,5 @@ public class LaneCreationRepository {
         return Timestamp.newBuilder().setSeconds(instant.getEpochSecond()).setNanos(instant.getNano()).build();
     }
 
-    record LaneCreation(String environment, String laneName, String creationId, String status) { }
+    public record LaneCreation(String environment, String laneName, String creationId, String status) { }
 }

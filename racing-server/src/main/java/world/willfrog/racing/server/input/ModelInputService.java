@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import world.willfrog.racing.idl.*;
+import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.prompt.PromptBusinessException;
 import world.willfrog.racing.server.prompt.PromptReferenceService;
 import world.willfrog.racing.server.prompt.PromptSourceService;
@@ -26,18 +27,21 @@ public class ModelInputService {
     private final ModelInputRepository repository;
     private final PromptReferenceService references;
     private final PromptSourceService sources;
+    private final LaneCreationService laneCreations;
     private final ModelInputContentValidator validator = new ModelInputContentValidator();
 
     public ModelInputService(ModelInputRepository repository, PromptReferenceService references,
-            PromptSourceService sources) {
+            PromptSourceService sources, LaneCreationService laneCreations) {
         this.repository = repository;
         this.references = references;
         this.sources = sources;
+        this.laneCreations = laneCreations;
     }
 
     @Transactional
     public ModelInputReceipt store(AuthorizedCall call, StoreModelInputRequest request) {
         requireContext(call, request == null ? null : request.getContext());
+        laneCreations.rejectClosedOnline(call);
         ModelInputContentValidator.Validated valid = validator.validate(request);
         RuntimeCallContext context = call.context();
         RootIdentity root = context.getRoot();

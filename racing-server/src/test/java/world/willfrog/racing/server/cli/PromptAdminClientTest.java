@@ -116,7 +116,7 @@ class PromptAdminClientTest {
     void promptFailureContinuesOverlayAndSummaryOnSameConnection(@TempDir Path dir) throws Exception {
         writeRequest(dir.resolve("rejected.json"), "reject", "lane-a");
         Path overlay = dir.resolve("overlay.json");
-        JSON.writeValue(overlay.toFile(), overlayRequestMap("", "", "lane-c"));
+        JSON.writeValue(overlay.toFile(), overlayRequestMap("creation-explicit", "lane-explicit", "lane-c"));
         Path summary = dir.resolve("summary.json");
         JSON.writeValue(summary.toFile(), summarizeRequestMap());
         Path batch = dir.resolve("batch.json");
@@ -126,34 +126,24 @@ class PromptAdminClientTest {
                 Map.of("operation", "SummarizeExperimentResult", "request", "summary.json", "key", "summary")));
         Path receipts = dir.resolve("receipts");
         Fake fake = new Fake();
-        Function<String, String> previous = PromptAdminClient.envReader;
-        PromptAdminClient.envReader = name -> switch (name) {
-            case "AF_LANE_CREATION_ID" -> "creation-from-env";
-            case "AF_LANE_TRAFFIC_SCOPE_ID" -> "lane-from-env";
-            default -> null;
-        };
-        try {
-            Captured batched = capture(() -> PromptAdminClient.run(new String[]{
-                    "--batch", batch.toString(), "--out-dir", receipts.toString()}, factory(fake)));
+        Captured batched = capture(() -> PromptAdminClient.run(new String[]{
+                "--batch", batch.toString(), "--out-dir", receipts.toString()}, factory(fake)));
 
-            assertEquals(1, batched.code());
-            assertEquals("", batched.stderr());
-            assertEquals("FAILED rejected PROMPT_DEFAULT_NOT_FOUND" + System.lineSeparator()
-                    + "OK overlay" + System.lineSeparator()
-                    + "OK summary" + System.lineSeparator(), batched.stdout());
-            assertTrue(Files.exists(receipts.resolve("rejected.json")));
-            assertTrue(Files.exists(receipts.resolve("overlay.json")));
-            assertTrue(Files.exists(receipts.resolve("summary.json")));
-            assertEquals(List.of("CreatePrompt", "SetPromptLaneOverlay", "SummarizeExperimentResult"),
-                    fake.operations);
-            assertEquals(1, fake.opened);
-            assertEquals(1, fake.overlays.size());
-            assertEquals("creation-from-env", fake.overlays.get(0).getCreationId());
-            assertEquals("lane-from-env", fake.overlays.get(0).getLaneName());
-            assertEquals(List.of("lane-a", "lane-c", ""), fake.routeTags);
-        } finally {
-            PromptAdminClient.envReader = previous;
-        }
+        assertEquals(1, batched.code());
+        assertEquals("", batched.stderr());
+        assertEquals("FAILED rejected PROMPT_DEFAULT_NOT_FOUND" + System.lineSeparator()
+                + "OK overlay" + System.lineSeparator()
+                + "OK summary" + System.lineSeparator(), batched.stdout());
+        assertTrue(Files.exists(receipts.resolve("rejected.json")));
+        assertTrue(Files.exists(receipts.resolve("overlay.json")));
+        assertTrue(Files.exists(receipts.resolve("summary.json")));
+        assertEquals(List.of("CreatePrompt", "SetPromptLaneOverlay", "SummarizeExperimentResult"),
+                fake.operations);
+        assertEquals(1, fake.opened);
+        assertEquals(1, fake.overlays.size());
+        assertEquals("creation-explicit", fake.overlays.get(0).getCreationId());
+        assertEquals("lane-explicit", fake.overlays.get(0).getLaneName());
+        assertEquals(List.of("lane-a", "lane-c", ""), fake.routeTags);
     }
 
     @Test
@@ -183,7 +173,7 @@ class PromptAdminClientTest {
     }
 
     @Test
-    void overlayFallsBackToLaneTagWhenTrafficScopeMissing(@TempDir Path dir) throws Exception {
+    void overlayRejectsMissingFieldsAndIgnoresLaneEnvVars(@TempDir Path dir) throws Exception {
         Path overlay = dir.resolve("overlay.json");
         JSON.writeValue(overlay.toFile(), overlayRequestMap("", "", "lane-c"));
         Path batch = dir.resolve("batch.json");
@@ -193,15 +183,17 @@ class PromptAdminClientTest {
         Function<String, String> previous = PromptAdminClient.envReader;
         PromptAdminClient.envReader = name -> switch (name) {
             case "AF_LANE_CREATION_ID" -> "creation-from-env";
+            case "AF_LANE_TRAFFIC_SCOPE_ID" -> "lane-from-env";
             case "AF_LANE_TAG" -> "tag-from-env";
             default -> null;
         };
         try {
             Captured batched = capture(() -> PromptAdminClient.run(new String[]{
                     "--batch", batch.toString(), "--out-dir", dir.resolve("receipts").toString()}, factory(fake)));
-            assertEquals(0, batched.code());
-            assertEquals("creation-from-env", fake.overlays.get(0).getCreationId());
-            assertEquals("tag-from-env", fake.overlays.get(0).getLaneName());
+            assertEquals(1, batched.code());
+            assertEquals("FAILED overlay IllegalArgumentException" + System.lineSeparator(), batched.stdout());
+            assertTrue(fake.overlays.isEmpty());
+            assertEquals(0, fake.opened);
         } finally {
             PromptAdminClient.envReader = previous;
         }

@@ -20,12 +20,24 @@ public interface LaneCreationMapper {
             + " FROM racing_lane_creation WHERE environment = #{environment} AND creation_id = #{creationId} FOR UPDATE")
     Map<String, Object> lockCreation(@Param("environment") String environment, @Param("creationId") String creationId);
 
+    @Select("SELECT " + CREATION_COLUMNS
+            + " FROM racing_lane_creation WHERE environment = #{environment} AND creation_id = #{creationId}")
+    Map<String, Object> findCreation(@Param("environment") String environment, @Param("creationId") String creationId);
+
     @Insert("""
             INSERT INTO racing_lane_creation (environment, lane_name, creation_id, status)
             VALUES (#{environment}, #{laneName}, #{creationId}, 'ACTIVE')
             ON CONFLICT (environment, creation_id) DO NOTHING
             """)
     int insertActive(@Param("environment") String environment, @Param("laneName") String laneName,
+            @Param("creationId") String creationId);
+
+    @Insert("""
+            INSERT INTO racing_lane_creation (environment, lane_name, creation_id, status, closed_at)
+            VALUES (#{environment}, #{laneName}, #{creationId}, 'CLOSED', now())
+            ON CONFLICT (environment, creation_id) DO NOTHING
+            """)
+    int insertClosed(@Param("environment") String environment, @Param("laneName") String laneName,
             @Param("creationId") String creationId);
 
     @Update("""

@@ -110,6 +110,8 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             return EvaluateReply.newBuilder().setError(failure.error()).build();
         } catch (world.willfrog.racing.server.configuration.ExperimentConfigurationException failure) {
             return EvaluateReply.newBuilder().setError(failure.error()).build();
+        } catch (PromptBusinessException failure) {
+            return EvaluateReply.newBuilder().setError(failure.error()).build();
         }
     }
 
@@ -131,6 +133,8 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
         } catch (RacingServiceException failure) {
             return reply.setError(failure.error()).build();
         } catch (ExperimentConfigurationException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (PromptBusinessException failure) {
             return reply.setError(failure.error()).build();
         } catch (DataAccessException | TransactionException failure) {
             return reply.setError(RacingError.newBuilder().setCode("PERSISTENCE_UNCONFIRMED")

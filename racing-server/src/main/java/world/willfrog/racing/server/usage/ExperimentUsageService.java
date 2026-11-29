@@ -27,6 +27,7 @@ import world.willfrog.racing.server.configuration.ExperimentConfigurationExcepti
 import world.willfrog.racing.server.configuration.ExperimentConfigurationService;
 import world.willfrog.racing.server.evaluation.ExperimentAssignmentRepository;
 import world.willfrog.racing.server.evaluation.ExperimentBucket;
+import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.security.AuthorizedCall;
 import world.willfrog.racing.server.security.RacingServiceException;
 
@@ -38,13 +39,16 @@ public final class ExperimentUsageService {
     private final ExperimentUsageRepository usages;
     private final ExperimentAssignmentRepository assignments;
     private final ExperimentConfigurationService configurations;
+    private final LaneCreationService laneCreations;
     private final TransactionTemplate transaction;
 
     public ExperimentUsageService(ExperimentUsageRepository usages, ExperimentAssignmentRepository assignments,
-            ExperimentConfigurationService configurations, PlatformTransactionManager transactions) {
+            ExperimentConfigurationService configurations, LaneCreationService laneCreations,
+            PlatformTransactionManager transactions) {
         this.usages = usages;
         this.assignments = assignments;
         this.configurations = configurations;
+        this.laneCreations = laneCreations;
         this.transaction = new TransactionTemplate(transactions);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -52,6 +56,7 @@ public final class ExperimentUsageService {
 
     public ExperimentUsageReceipt record(AuthorizedCall call, RecordExperimentUsageRequest request) {
         RequestFacts facts = requestFacts(call, request);
+        laneCreations.rejectClosedOnline(call);
         try {
             ExperimentUsageReceipt receipt = transaction.execute(status -> save(facts));
             if (receipt == null) {

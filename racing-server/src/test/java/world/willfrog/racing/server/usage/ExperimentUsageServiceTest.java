@@ -16,7 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class ExperimentUsageServiceTest {
     @Test
     void recordJoinsCurrentTransactionAndDoesNotRecompareRows() throws Exception {
-        ExperimentUsageService service = new ExperimentUsageService(null, null, null, new NoopTransactions());
+        ExperimentUsageService service = new ExperimentUsageService(null, null, null, null, new NoopTransactions());
         Field field = ExperimentUsageService.class.getDeclaredField("transaction");
         field.setAccessible(true);
         TransactionTemplate template = (TransactionTemplate) field.get(service);

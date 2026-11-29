@@ -328,17 +328,10 @@ public final class PromptAdminClient {
         if (!"SetPromptLaneOverlay".equals(operation) || !(request instanceof SetPromptLaneOverlayRequest overlay)) {
             return request;
         }
-        SetPromptLaneOverlayRequest.Builder filled = overlay.toBuilder();
-        if (overlay.getCreationId().isBlank()) {
-            String creationId = env("AF_LANE_CREATION_ID");
-            if (!creationId.isBlank()) filled.setCreationId(creationId);
+        if (overlay.getCreationId().isBlank() || overlay.getLaneName().isBlank()) {
+            throw new IllegalArgumentException("SetPromptLaneOverlay缺少creationId或laneName");
         }
-        if (overlay.getLaneName().isBlank()) {
-            String laneName = env("AF_LANE_TRAFFIC_SCOPE_ID");
-            if (laneName.isBlank()) laneName = env("AF_LANE_TAG");
-            if (!laneName.isBlank()) filled.setLaneName(laneName);
-        }
-        return filled.build();
+        return overlay;
     }
 
     private static TargetIdentity targetOf(Message request) {

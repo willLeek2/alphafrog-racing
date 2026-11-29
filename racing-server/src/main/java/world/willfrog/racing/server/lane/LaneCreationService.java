@@ -27,7 +27,7 @@ import world.willfrog.racing.server.prompt.PromptBusinessException;
 import world.willfrog.racing.server.prompt.PromptRepository;
 import world.willfrog.racing.server.security.AuthorizedCall;
 
-/** 泳道创建编号在首次使用时登记为活跃；关闭时在同一事务里标记关闭、删除覆盖并结束符合条件的泳道实验。 */
+/** 泳道创建编号在首次使用时登记为活跃；关闭时写入 CLOSED、删除覆盖并结束符合条件的泳道实验。 */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class LaneCreationService {
@@ -50,12 +50,26 @@ public class LaneCreationService {
         text(laneName, "lane_name");
         text(creationId, "creation_id");
         repository.insertActive(environment, laneName, creationId);
-        LaneCreation current = repository.lock(environment, creationId);
+        LaneCreation current = repository.find(environment, creationId);
         require(current != null, "STORAGE_ERROR", "泳道创建编号写入未确认");
         require(!"CLOSED".equals(current.status()), "LANE_CREATION_CLOSED", "该泳道创建编号已关闭");
         require(current.laneName().equals(laneName), "LANE_CREATION_NAME_MISMATCH",
                 "同一泳道创建编号不能对应不同的泳道名称");
         return current;
+    }
+
+    /**
+     * 主环境流量不查表。其余在线请求按环境和创建编号只读查找；已关闭则拒绝，行不存在则继续。
+     */
+    @Transactional(readOnly = true)
+    public void rejectClosedOnline(AuthorizedCall call) {
+        if (CallerTraffic.isPrimaryEnvironment(call)) {
+            return;
+        }
+        LaneCreation current = repository.find(call.actualTarget().getEnvironment(), CallerTraffic.creationId(call));
+        if (current != null) {
+            require(!"CLOSED".equals(current.status()), "LANE_CREATION_CLOSED", "该泳道创建编号已关闭");
+        }
     }
 
     public PromptLaneOverlay setOverlay(AuthorizedCall call, SetPromptLaneOverlayRequest request) {
@@ -118,15 +132,17 @@ public class LaneCreationService {
         String environment = requireEnvironment(call, request.getEnvironment());
         text(request.getLaneName(), "lane_name");
         text(request.getCreationId(), "creation_id");
+        boolean insertedClosed = repository.insertClosed(environment, request.getLaneName(),
+                request.getCreationId());
         LaneCreation current = repository.lock(environment, request.getCreationId());
-        if (current == null) {
-            return LaneCreationRecord.newBuilder().setEnvironment(environment)
-                    .setLaneName(request.getLaneName()).setCreationId(request.getCreationId())
-                    .setStatus("CLOSED").build();
-        }
+        require(current != null, "STORAGE_ERROR", "泳道创建编号写入未确认");
         require(current.laneName().equals(request.getLaneName()), "LANE_CREATION_NAME_MISMATCH",
                 "关闭请求的泳道名称必须与该创建编号已登记的名称相同");
         if ("CLOSED".equals(current.status())) {
+            if (insertedClosed) {
+                repository.insertAudit(UUID.randomUUID().toString(), environment, request.getCreationId(),
+                        "CLOSE", call.principal(), "{\"lane_name\":\"" + escapeJson(request.getLaneName()) + "\"}");
+            }
             return toRecord(current);
         }
         require(repository.closeActive(environment, request.getCreationId()) == 1, "STORAGE_ERROR",
