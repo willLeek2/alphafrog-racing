@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import world.willfrog.racing.idl.*;
+import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.prompt.PromptReferenceService;
 import world.willfrog.racing.server.security.AuthorizedCall;
 
@@ -18,26 +19,40 @@ public class ExperimentConfigurationService {
     private final ExperimentConfigurationRepository repository;
     private final ExperimentValueValidator validator;
     private final PromptReferenceService references;
+    private final LaneCreationService laneCreations;
 
     public ExperimentConfigurationService(ExperimentConfigurationRepository repository,
-            ExperimentValueValidator validator, PromptReferenceService references) {
+            ExperimentValueValidator validator, PromptReferenceService references,
+            LaneCreationService laneCreations) {
         this.repository = repository;
         this.validator = validator;
         this.references = references;
+        this.laneCreations = laneCreations;
     }
 
     public ExperimentRecord create(AuthorizedCall call, CreateExperimentRequest request) {
         validator.validateDraft(request.getDraft());
         Instant now = Instant.now();
-        ExperimentRecord record = ExperimentRecord.newBuilder()
+        ExperimentRecord.Builder record = ExperimentRecord.newBuilder()
                 .setExperimentId(UUID.randomUUID().toString()).setScope(scope(call))
                 .setStatus(ExperimentStatus.DRAFT).setRevision(1).setDraftRevision(1)
-                .setDraft(request.getDraft()).setCreatedAt(now.toString()).setUpdatedAt(now.toString()).build();
-        repository.insert(record);
-        replaceReferences(call, record, "EXPERIMENT_DRAFT", record.getExperimentId(), 1,
-                record.getDraft().getPromptReferencesList());
-        appendOperation(call, "CREATE", 0, record, null, now);
-        return record;
+                .setDraft(request.getDraft()).setCreatedAt(now.toString()).setUpdatedAt(now.toString());
+        boolean laneExperiment = !request.getLaneName().isBlank() || !request.getCallerCreationId().isBlank();
+        if (laneExperiment) {
+            if (request.getLaneName().isBlank() || request.getCallerCreationId().isBlank()) {
+                throw ExperimentConfigurationException.failure("INVALID_ARGUMENT",
+                        "泳道实验需要同时填写泳道名称和泳道创建编号");
+            }
+            laneCreations.ensureActive(call.actualTarget().getEnvironment(), request.getLaneName(),
+                    request.getCallerCreationId());
+            record.setLaneName(request.getLaneName()).setCallerCreationId(request.getCallerCreationId());
+        }
+        ExperimentRecord created = record.build();
+        repository.insert(created);
+        replaceReferences(call, created, "EXPERIMENT_DRAFT", created.getExperimentId(), 1,
+                created.getDraft().getPromptReferencesList());
+        appendOperation(call, "CREATE", 0, created, null, now);
+        return created;
     }
 
     public ExperimentRecord saveDraft(AuthorizedCall call, SaveExperimentDraftRequest request) {

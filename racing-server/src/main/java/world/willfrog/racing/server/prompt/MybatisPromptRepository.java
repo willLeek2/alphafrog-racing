@@ -485,6 +485,15 @@ public class MybatisPromptRepository implements PromptRepository {
         return mapper.referenceCount(target(t));
     }
 
+    public long defaultSetPointerCount(PromptSetVersionRef version) {
+        return mapper.countDefaultSetByVersion(versionKey(version.getScope(), version.getPromptSetId(),
+                version.getVersion()));
+    }
+
+    public long rootSelectionCount(PromptTargetRef target) {
+        return mapper.countRootSelections(target(target));
+    }
+
     public void deleteVersion(PromptVersionRef t) {
         changed(mapper.deletePromptVersion(versionKey(t.getScope(), t.getPromptId(), t.getVersion())));
     }

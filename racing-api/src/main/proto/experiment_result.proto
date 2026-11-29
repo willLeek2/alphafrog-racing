@@ -18,6 +18,10 @@ message QueryExperimentResultRequest {
   int32 offset = 6;
   // 0 表示默认 50 条，最大 200 条。
   int32 limit = 7;
+  // 空字符串表示不按使用行编号过滤。
+  string usage_id = 8;
+  // 默认 false：列表只连接未删除反馈。true 时按 usage_id 可读到已删除反馈的操作者与时间。
+  bool include_deleted = 9;
 }
 
 message ExperimentResultRow {
@@ -44,6 +48,9 @@ message ExperimentResultRow {
   string current_run_id = 18;
   // ONLINE、OFFLINE，或空字符串表示读不到已发布版本。
   string run_mode = 19;
+  // 未删除时留空。
+  string deleted_at = 20;
+  string deleted_by = 21;
 }
 
 // 顺序为 recorded_at、call_id。
@@ -112,8 +119,8 @@ message SummarizeExperimentResultRequest {
   string run_mode = 6;
 }
 
-// assignment_count 是该实验和配置版本在获准范围内的分配行数，同一版本的各个采用值分组上重复出现。
-// 使用数、缺失结果数和随机样本数按本组计算。随机样本数排除来源 ENDED_FIXED。
+// assignment_count 是该实验、配置版本与候选值在获准范围内的分配行数；没有分配时为 0。
+// usage_count 按独立根运行去重。缺失结果数和随机样本数按本组计算。随机样本数排除来源 ENDED_FIXED。
 message ExperimentResultSummaryGroup {
   string experiment_id = 1;
   optional int64 configuration_version = 2;

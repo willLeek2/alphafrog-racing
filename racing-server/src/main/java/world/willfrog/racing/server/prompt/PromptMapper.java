@@ -175,6 +175,16 @@ public interface PromptMapper {
         """)
     long referenceCount(Map<String, Object> parameters);
 
+    @Select("""
+        SELECT count(*) FROM racing_prompt_default_set WHERE set_environment=#{environment} AND set_scope_instance_id=#{scope} AND set_id=CAST(#{id} AS UUID) AND set_version=#{version}
+        """)
+    long countDefaultSetByVersion(Map<String, Object> parameters);
+
+    @Select("""
+        <script>SELECT count(*) FROM racing_prompt_root_selection WHERE resource_environment=#{environment} AND resource_scope_instance_id=#{scope}<choose><when test="promptId != null"> AND prompt_id=CAST(#{promptId} AS UUID) AND prompt_version=#{promptVersion}</when><otherwise> AND set_id=CAST(#{setId} AS UUID) AND set_version=#{setVersion}</otherwise></choose></script>
+        """)
+    long countRootSelections(Map<String, Object> parameters);
+
     @Delete("""
         DELETE FROM racing_prompt_reference WHERE owner_environment=#{environment} AND owner_scope_instance_id=#{scope} AND owner_type='PROMPT_SET_VERSION' AND owner_id=#{ownerId}
         """)

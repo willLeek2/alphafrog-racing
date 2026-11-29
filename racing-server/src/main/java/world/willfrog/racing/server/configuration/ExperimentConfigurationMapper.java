@@ -14,7 +14,7 @@ import world.willfrog.racing.idl.ExperimentScope;
 public interface ExperimentConfigurationMapper {
     String RECORD_COLUMNS = "environment, scope_instance_id, experiment_id, status, revision, draft_revision, "
             + "draft_json::text AS draft_json, published_version, final_json::text AS final_json, "
-            + "deleted_at, created_at, updated_at";
+            + "deleted_at, created_at, updated_at, lane_name, caller_creation_id";
     String KEY = "environment = #{scope.environment} AND scope_instance_id = #{scope.scopeInstanceId} "
             + "AND experiment_id = #{experimentId}";
     String VERSION_COLUMNS = "experiment_id, version, configuration_json::text AS configuration_json, "
@@ -32,12 +32,14 @@ public interface ExperimentConfigurationMapper {
     @Insert("""
             INSERT INTO racing_experiment
                 (environment, scope_instance_id, experiment_id, name, status, revision, draft_revision,
-                 draft_json, published_version, final_json, deleted_at, created_at, updated_at)
+                 draft_json, published_version, final_json, deleted_at, created_at, updated_at,
+                 lane_name, caller_creation_id)
             VALUES (#{environment}, #{scope_instance_id}, #{experiment_id}, #{name,jdbcType=VARCHAR},
                     #{status}, #{revision}, #{draft_revision}, CAST(#{draft_json} AS jsonb),
                     #{published_version,jdbcType=BIGINT}, CAST(#{final_json,jdbcType=VARCHAR} AS jsonb),
                     CAST(#{deleted_at,jdbcType=VARCHAR} AS timestamptz),
-                    CAST(#{created_at} AS timestamptz), CAST(#{updated_at} AS timestamptz))
+                    CAST(#{created_at} AS timestamptz), CAST(#{updated_at} AS timestamptz),
+                    #{lane_name,jdbcType=VARCHAR}, #{caller_creation_id,jdbcType=VARCHAR})
             """)
     int insert(Map<String, Object> row);
 
@@ -94,4 +96,10 @@ public interface ExperimentConfigurationMapper {
             + " ORDER BY after_revision DESC, operation_id LIMIT #{limit} OFFSET #{offset}")
     List<String> listOperations(@Param("scope") ExperimentScope scope,
             @Param("experimentId") String experimentId, @Param("offset") int offset, @Param("limit") int limit);
+
+    @Select("SELECT " + RECORD_COLUMNS + " FROM racing_experiment WHERE environment = #{environment} "
+            + "AND caller_creation_id = #{creationId} AND status IN ('RUNNING', 'PAUSED') "
+            + "AND published_version IS NOT NULL AND deleted_at IS NULL FOR UPDATE")
+    List<Map<String, Object>> lockCloseableLaneExperiments(@Param("environment") String environment,
+            @Param("creationId") String creationId);
 }

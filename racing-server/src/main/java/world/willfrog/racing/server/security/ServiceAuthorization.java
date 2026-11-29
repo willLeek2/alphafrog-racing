@@ -1,5 +1,6 @@
 package world.willfrog.racing.server.security;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -14,80 +15,172 @@ import java.util.Set;
 import org.apache.dubbo.rpc.RpcContext;
 import org.springframework.stereotype.Component;
 import world.willfrog.racing.idl.ConfirmedRuntimeContext;
+import world.willfrog.racing.idl.PingRacingRequest;
 import world.willfrog.racing.idl.RootIdentity;
 import world.willfrog.racing.idl.RuntimeCallContext;
 import world.willfrog.racing.idl.RuntimeIdentity;
 import world.willfrog.racing.idl.TargetIdentity;
 import world.willfrog.racing.server.config.RacingRuntimeProperties;
 
-/** 每次调用先核对服务凭据、动作和范围，再允许业务访问数据。 */
+/**
+ * 启动时从 {@code RACING_SERVICE_GRANTS_JSON} 读入三类角色凭证。
+ * 方法归属写在本类，授权 JSON 不带 actions、rootScopes、readSourceScopes。
+ * 匹配环境名、平台实例编号和路由标签；不匹配构建代际和部署编号。
+ */
 @Component
 public final class ServiceAuthorization {
     public static final String KEY_ID_ATTACHMENT = "racing.service-key-id";
     public static final String TOKEN_ATTACHMENT = "racing.service-token";
+
+    /**
+     * RUNTIME：ConfirmRuntimeContext、Evaluate、RecordExperimentUsage、
+     * ResolvePromptSelection、GetPromptSelection、ReadPromptVersions、
+     * ReadPromptSetVersion、StoreModelInput；以及 PingRacing。
+     */
+    private static final Set<String> RUNTIME_ACTIONS = Set.of(
+            "ConfirmRuntimeContext",
+            "Evaluate",
+            "RecordExperimentUsage",
+            "ResolvePromptSelection",
+            "GetPromptSelection",
+            "ReadPromptVersions",
+            "ReadPromptSetVersion",
+            "StoreModelInput");
+
+    /**
+     * HISTORY：ReadAssignmentHistory、ReadPromptSetVersionHistory、
+     * ReadPromptVersionHistory、QueryExperimentResult、SummarizeExperimentResult；
+     * 以及 PingRacing。结果补充、修正、删除属于 ADMIN。
+     */
+    private static final Set<String> HISTORY_ACTIONS = Set.of(
+            "ReadAssignmentHistory",
+            "ReadPromptSetVersionHistory",
+            "ReadPromptVersionHistory",
+            "QueryExperimentResult",
+            "SummarizeExperimentResult");
+
+    /**
+     * ADMIN：提示词与集合维护、默认指针、覆盖读写、关闭泳道创建编号、
+     * 实验配置 CRUD 与启停结束、结果补充/修正/删除；同时可调用 HISTORY 与
+     * ReadPromptVersions / ReadPromptSetVersion；以及 PingRacing。
+     */
+    private static final Set<String> ADMIN_OWN_ACTIONS = Set.of(
+            "CreatePrompt",
+            "UpdatePromptMetadata",
+            "CreatePromptVersion",
+            "UpdatePromptVersionAuthorization",
+            "GetPrompt",
+            "ListPrompts",
+            "ListPromptVersions",
+            "SetPromptDefault",
+            "CreatePromptSet",
+            "UpdatePromptSetMetadata",
+            "CreatePromptSetVersion",
+            "GetPromptSet",
+            "ListPromptSets",
+            "ListPromptSetVersions",
+            "SetPromptSetDefault",
+            "GetPromptSetDefault",
+            "ListPromptReferences",
+            "DeletePromptVersion",
+            "DeletePromptSetVersion",
+            "CloseLaneCreation",
+            "SetPromptLaneOverlay",
+            "GetPromptLaneOverlay",
+            "CreateExperiment",
+            "SaveExperimentDraft",
+            "PublishExperiment",
+            "StartExperiment",
+            "PauseExperiment",
+            "ResumeExperiment",
+            "EndExperiment",
+            "PreviewExperimentDelete",
+            "DeleteExperiment",
+            "GetExperiment",
+            "ListExperiments",
+            "ListExperimentVersions",
+            "ListExperimentOperations",
+            "SupplementExperimentResult",
+            "CorrectExperimentResult",
+            "DeleteExperimentResult",
+            "ReadPromptVersions",
+            "ReadPromptSetVersion");
+
     private static final Set<String> ROOT_REQUIRED = Set.of(
             "Evaluate", "RecordExperimentUsage", "ResolvePromptSelection", "GetPromptSelection", "StoreModelInput");
     private static final ObjectMapper JSON = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
-            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     private final RacingRuntimeProperties properties;
+    private final List<Grant> grants;
 
     public ServiceAuthorization(RacingRuntimeProperties properties) {
         this.properties = properties;
+        this.grants = loadGrants();
     }
 
     public AuthorizedCall authorize(String action, RuntimeCallContext context) {
         requireText(action, "action");
         if (context == null || !context.hasTarget()) throw invalid("缺少实验平台目标范围");
         Grant grant = authenticate();
-        if ("GetModelInput".equals(action) || !grant.actions().contains(action)) {
-            throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该动作的权限");
-        }
+        requireAllowed(grant.role(), action);
         RuntimeIdentity actual = properties.currentIdentity();
         TargetIdentity target = context.getTarget();
-        if (!grant.environment().equals(target.getEnvironment())
-                || !grant.targetScopeInstanceId().equals(target.getTargetScopeInstanceId())) {
-            throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该目标范围的权限");
-        }
-        if (!actual.getEnvironment().equals(target.getEnvironment())
-                || !actual.getScopeInstanceId().equals(target.getTargetScopeInstanceId())
-                || !actual.getRouteTag().equals(target.getTargetRouteTag())
-                || !actual.getDeploymentId().equals(target.getTargetDeploymentId())
-                || !actual.getActualTargetGenerationId().equals(target.getExpectedTargetGenerationId())) {
-            throw RacingServiceException.failure("SCOPE_MISMATCH", "请求目标与实际实验平台实例不一致");
-        }
+        requireGrantMatches(grant, target.getEnvironment(), target.getTargetScopeInstanceId());
+        requireActualMatches(actual, target.getEnvironment(), target.getTargetScopeInstanceId(),
+                target.getTargetRouteTag());
         if (ROOT_REQUIRED.contains(action) && !context.hasRoot()) throw invalid("业务动作缺少根归属");
-        if (context.hasRoot()) {
-            RootIdentity root = context.getRoot();
-            requireText(root.getOwnerNamespace(), "root.owner_namespace");
-            requireText(root.getOwnerKind(), "root.owner_kind");
-            requireText(root.getRootId(), "root.root_id");
-            requireText(root.getOwnerScopeInstanceId(), "root.owner_scope_instance_id");
-            if (!root.getOwnerRouteTag().equals(root.getOwnerRouteTag().strip())) throw invalid("根路由标签格式错误");
-            RootScope scope = new RootScope(root.getOwnerNamespace(), root.getOwnerKind(),
-                    root.getOwnerScopeInstanceId(), root.getOwnerRouteTag());
-            if (!grant.rootScopes().contains(scope)) {
-                throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该根归属及原范围的代读权限");
-            }
-            if (!context.getCallerGenerationId().matches("gen-[0-9a-f]{64}")) {
-                throw invalid("业务调用缺少有效的执行服务构建代际");
-            }
+        if (context.hasRoot()) validateRoot(context.getRoot());
+        return new AuthorizedCall(grant.principal(), context, actual, grant.role() == Role.ADMIN);
+    }
+
+    /**
+     * 历史与结果接口没有 RuntimeCallContext 时，用请求里的环境和平台实例编号匹配同一套 Grant。
+     * 不比较路由标签、构建代际和部署编号。
+     */
+    public AuthorizedDeveloper authorize(String action, String environment, String scopeInstanceId) {
+        requireText(action, "action");
+        requireText(environment, "environment");
+        requireText(scopeInstanceId, "scope_instance_id");
+        Grant grant = authenticate();
+        requireAllowed(grant.role(), action);
+        requireGrantMatches(grant, environment, scopeInstanceId);
+        RuntimeIdentity actual = properties.currentIdentity();
+        requireActualMatches(actual, environment, scopeInstanceId, null);
+        return new AuthorizedDeveloper(grant.principal(), environment, scopeInstanceId);
+    }
+
+    public AuthorizedCall authorizePing(PingRacingRequest request) {
+        Grant grant = authenticate();
+        requireAllowed(grant.role(), "PingRacing");
+        RuntimeIdentity actual = properties.currentIdentity();
+        RuntimeCallContext.Builder context = RuntimeCallContext.newBuilder();
+        if (request != null && request.hasTarget()) {
+            TargetIdentity target = request.getTarget();
+            requireGrantMatches(grant, target.getEnvironment(), target.getTargetScopeInstanceId());
+            requireActualMatches(actual, target.getEnvironment(), target.getTargetScopeInstanceId(),
+                    target.getTargetRouteTag());
+            context.setTarget(target);
+        } else {
+            requireGrantMatches(grant, actual.getEnvironment(), actual.getScopeInstanceId());
         }
-        return new AuthorizedCall(grant.principal(), context, actual, grant.actions(), grant.readSourceScopes());
+        return new AuthorizedCall(grant.principal(), context.build(), actual, grant.role() == Role.ADMIN);
     }
 
     public ConfirmedRuntimeContext confirm(String action, RuntimeCallContext context) {
-        AuthorizedCall call = authorize(action, context);
+        AuthorizedCall call = authorize("ConfirmRuntimeContext", context);
+        if (text(action) && !"ConfirmRuntimeContext".equals(action)) {
+            requireAllowed(authenticate().role(), action);
+        }
         return ConfirmedRuntimeContext.newBuilder().setContext(call.context())
                 .setActualTarget(call.actualTarget()).setServicePrincipal(call.principal()).build();
     }
 
     private Grant authenticate() {
-        // Dubbo 的提供者 ContextFilter 将本次 Invocation 附件放入服务端上下文。
         String keyId = RpcContext.getServerAttachment().getAttachment(KEY_ID_ATTACHMENT);
         String token = RpcContext.getServerAttachment().getAttachment(TOKEN_ATTACHMENT);
         if (keyId == null || keyId.isBlank() || token == null || token.isBlank()) throw unauthenticated();
-        List<Grant> grants = grants();
         Grant match = null;
         for (Grant grant : grants) {
             if (grant.keyId().equals(keyId)) match = grant;
@@ -98,37 +191,65 @@ public final class ServiceAuthorization {
         return match;
     }
 
-    private List<Grant> grants() {
+    private List<Grant> loadGrants() {
         try {
-            List<Grant> grants = JSON.readValue(properties.serviceGrantsJson(),
+            List<Grant> parsed = JSON.readValue(properties.serviceGrantsJson(),
                     JSON.getTypeFactory().constructCollectionType(List.class, Grant.class));
-            if (grants == null) throw new IllegalArgumentException();
+            if (parsed == null) throw new IllegalArgumentException();
             Set<String> keys = new HashSet<>();
-            for (Grant grant : grants) {
-                if (grant == null || !text(grant.keyId()) || !keys.add(grant.keyId())
+            for (Grant grant : parsed) {
+                if (grant == null || grant.role() == null || !text(grant.keyId()) || !keys.add(grant.keyId())
                         || !text(grant.principal()) || !text(grant.environment())
                         || !text(grant.targetScopeInstanceId()) || grant.tokenSha256() == null
-                        || !grant.tokenSha256().matches("[0-9a-f]{64}") || grant.actions() == null
-                        || grant.actions().isEmpty() || grant.actions().stream().anyMatch(a -> !text(a) || a.contains("*"))
-                        || grant.rootScopes() == null || grant.readSourceScopes() == null) {
+                        || !grant.tokenSha256().matches("[0-9a-f]{64}")) {
                     throw new IllegalArgumentException();
                 }
-                for (RootScope root : grant.rootScopes()) {
-                    if (root == null || !text(root.ownerNamespace()) || !text(root.ownerKind())
-                            || !text(root.ownerScopeInstanceId()) || root.ownerRouteTag() == null
-                            || !root.ownerRouteTag().equals(root.ownerRouteTag().strip())) throw new IllegalArgumentException();
-                }
-                for (AuthorizedCall.SourceScope source : grant.readSourceScopes()) {
-                    if (source == null || !text(source.scopeInstanceId())
-                            || !grant.environment().equals(source.environment())) throw new IllegalArgumentException();
-                }
             }
-            return grants;
+            return List.copyOf(parsed);
         } catch (RacingServiceException ex) {
             throw ex;
         } catch (Exception ex) {
-            // 解析异常可能包含配置正文，因此仅返回安全错误信息。
             throw RacingServiceException.failure("SCOPE_UNAVAILABLE", "实验平台服务授权配置格式错误");
+        }
+    }
+
+    private static void requireAllowed(Role role, String action) {
+        if ("GetModelInput".equals(action) || !allowed(role, action)) {
+            throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该动作的权限");
+        }
+    }
+
+    private static boolean allowed(Role role, String action) {
+        if ("PingRacing".equals(action)) return true;
+        return switch (role) {
+            case RUNTIME -> RUNTIME_ACTIONS.contains(action);
+            case HISTORY -> HISTORY_ACTIONS.contains(action);
+            case ADMIN -> ADMIN_OWN_ACTIONS.contains(action) || HISTORY_ACTIONS.contains(action);
+        };
+    }
+
+    private static void requireGrantMatches(Grant grant, String environment, String scopeInstanceId) {
+        if (!grant.environment().equals(environment) || !grant.targetScopeInstanceId().equals(scopeInstanceId)) {
+            throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该目标范围的权限");
+        }
+    }
+
+    private static void requireActualMatches(RuntimeIdentity actual, String environment, String scopeInstanceId,
+            String routeTag) {
+        if (!actual.getEnvironment().equals(environment)
+                || !actual.getScopeInstanceId().equals(scopeInstanceId)
+                || (routeTag != null && !actual.getRouteTag().equals(routeTag))) {
+            throw RacingServiceException.failure("SCOPE_MISMATCH", "请求目标与实际实验平台实例不一致");
+        }
+    }
+
+    private static void validateRoot(RootIdentity root) {
+        requireText(root.getOwnerNamespace(), "root.owner_namespace");
+        requireText(root.getOwnerKind(), "root.owner_kind");
+        requireText(root.getRootId(), "root.root_id");
+        requireText(root.getOwnerScopeInstanceId(), "root.owner_scope_instance_id");
+        if (!root.getOwnerRouteTag().equals(root.getOwnerRouteTag().strip())) {
+            throw invalid("根路由标签格式错误");
         }
     }
 
@@ -156,12 +277,11 @@ public final class ServiceAuthorization {
         return RacingServiceException.failure("UNAUTHENTICATED", "服务调用凭据缺失或无效");
     }
 
-    private record RootScope(String ownerNamespace, String ownerKind,
-            String ownerScopeInstanceId, String ownerRouteTag) { }
+    enum Role { RUNTIME, ADMIN, HISTORY }
 
-    private record Grant(String keyId, String tokenSha256, String principal, String environment,
-            String targetScopeInstanceId, Set<String> actions, Set<RootScope> rootScopes,
-            Set<AuthorizedCall.SourceScope> readSourceScopes) {
+    @JsonIgnoreProperties(ignoreUnknown = false)
+    private record Grant(Role role, String keyId, String tokenSha256, String principal, String environment,
+            String targetScopeInstanceId) {
         @Override
         public String toString() { return "RacingServiceGrant[redacted]"; }
     }

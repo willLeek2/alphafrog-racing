@@ -12,7 +12,6 @@ import world.willfrog.racing.idl.ExperimentRecord;
 import world.willfrog.racing.idl.ExperimentStatus;
 import world.willfrog.racing.idl.ValueSource;
 import world.willfrog.racing.idl.ValueSourceKind;
-import world.willfrog.racing.server.configuration.ExperimentValueValidator;
 import world.willfrog.racing.server.security.RacingServiceException;
 
 /** 仅为尚无原分配的根计算待保存内容；调用方先授权、锁定配置，再确认实际保存结果。 */
@@ -20,14 +19,9 @@ import world.willfrog.racing.server.security.RacingServiceException;
 public final class ExperimentValueDecision {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private final ExperimentValueValidator values;
     private final ExperimentBucket bucket = new ExperimentBucket();
 
-    public ExperimentValueDecision(ExperimentValueValidator values) {
-        this.values = values;
-    }
-
-    /** 使用当前事务共享行锁保护的配置记录，计算待保存的分配。 */
+    /** 使用当前事务共享行锁保护的配置记录，只计算分桶后的待写入分配。 */
     public Decision select(ExperimentBucket.EvaluationKey key, ExperimentRecord experiment,
             String ordinaryDefaultJson, String ordinaryDefaultSourceJson) {
         if (key == null) throw failure("INVALID_ARGUMENT", "首次取值缺少完整根身份");
@@ -57,17 +51,9 @@ public final class ExperimentValueDecision {
             }
             String value = experiment.getFinalRecord().getValueJson();
             storedJson(value, "结束固定值");
-            values.validateValue(value, experiment.getPublished().getConfiguration().getRules(), "final_record.value_json");
             return new Decision(value, source.setKind(ValueSourceKind.ENDED_FIXED).build(), false);
         }
-        // 普通默认也是本次请求的类型契约；有发布快照时按该版本规则核对。
         storedJson(ordinaryDefaultJson, "普通默认值");
-        if (experiment.hasPublished()) {
-            values.validateValue(ordinaryDefaultJson, experiment.getPublished().getConfiguration().getRules(),
-                    "ordinary_default_json");
-        } else {
-            values.validateSupportedValue(ordinaryDefaultJson, "ordinary_default_json");
-        }
         return switch (experiment.getStatus()) {
             case DRAFT, PAUSED -> {
                 storedJson(ordinaryDefaultSourceJson, "普通默认来源");
@@ -76,12 +62,18 @@ public final class ExperimentValueDecision {
             }
             case RUNNING -> {
                 var configuration = experiment.getPublished().getConfiguration();
-                values.validatePublished(configuration);
                 var first = configuration.getCandidateA();
                 var second = configuration.getCandidateB();
-                var selected = bucket.select(key,
-                        new ExperimentBucket.Candidate(first.getCandidateId(), first.getValueJson(), BigDecimal.valueOf(first.getWeight())),
-                        new ExperimentBucket.Candidate(second.getCandidateId(), second.getValueJson(), BigDecimal.valueOf(second.getWeight())));
+                ExperimentBucket.Candidate selected;
+                try {
+                    selected = bucket.select(key,
+                            new ExperimentBucket.Candidate(first.getCandidateId(), first.getValueJson(),
+                                    BigDecimal.valueOf(first.getWeight())),
+                            new ExperimentBucket.Candidate(second.getCandidateId(), second.getValueJson(),
+                                    BigDecimal.valueOf(second.getWeight())));
+                } catch (IllegalArgumentException failure) {
+                    throw failure("INVALID_STATE", "实验候选无法用于分桶");
+                }
                 storedJson(selected.valueJson(), "实验候选值");
                 yield new Decision(selected.valueJson(), source.setKind(ValueSourceKind.EXPERIMENT)
                         .setCandidateId(selected.id()).build(), true);

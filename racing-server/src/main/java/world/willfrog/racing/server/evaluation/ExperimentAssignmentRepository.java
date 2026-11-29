@@ -14,7 +14,14 @@ public class ExperimentAssignmentRepository {
     public ExperimentAssignmentRepository(ExperimentAssignmentMapper mapper) { this.mapper = mapper; }
 
     public EvaluationValue find(ExperimentBucket.EvaluationKey key) {
-        var record = mapper.find(key);
+        return toValue(key, mapper.find(key));
+    }
+
+    public EvaluationValue lock(ExperimentBucket.EvaluationKey key) {
+        return toValue(key, mapper.lock(key));
+    }
+
+    private EvaluationValue toValue(ExperimentBucket.EvaluationKey key, ExperimentAssignmentMapper.Assignment record) {
         if (record == null) return null;
         var source = ValueSource.newBuilder().setKind(ValueSourceKind.valueOf(record.sourceKind()))
                 .setConfigurationScopeInstanceId(key.targetScopeInstanceId());

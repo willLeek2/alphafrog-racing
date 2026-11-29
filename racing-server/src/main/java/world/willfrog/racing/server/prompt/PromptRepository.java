@@ -66,6 +66,10 @@ public interface PromptRepository {
 
     long referenceCount(PromptTargetRef target);
 
+    long defaultSetPointerCount(PromptSetVersionRef version);
+
+    long rootSelectionCount(PromptTargetRef target);
+
     void deleteVersion(PromptVersionRef target);
 
     void deleteSetVersion(PromptSetVersionRef target);

@@ -166,9 +166,7 @@ public final class ExperimentConfigurationClient {
     private static boolean sameTarget(TargetIdentity expected, RuntimeIdentity actual) {
         return expected.getEnvironment().equals(actual.getEnvironment())
                 && expected.getTargetScopeInstanceId().equals(actual.getScopeInstanceId())
-                && expected.getTargetRouteTag().equals(actual.getRouteTag())
-                && expected.getTargetDeploymentId().equals(actual.getDeploymentId())
-                && expected.getExpectedTargetGenerationId().equals(actual.getActualTargetGenerationId());
+                && expected.getTargetRouteTag().equals(actual.getRouteTag());
     }
 
     private static String required(String value) {

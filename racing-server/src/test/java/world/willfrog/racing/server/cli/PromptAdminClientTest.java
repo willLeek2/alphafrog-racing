@@ -21,14 +21,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import world.willfrog.racing.idl.CreatePromptRequest;
+import world.willfrog.racing.idl.ExperimentRecord;
+import world.willfrog.racing.idl.ExperimentRecordReply;
+import world.willfrog.racing.idl.ExperimentResultSummary;
 import world.willfrog.racing.idl.PromptDetails;
 import world.willfrog.racing.idl.PromptDetailsReply;
+import world.willfrog.racing.idl.PromptLaneOverlay;
+import world.willfrog.racing.idl.PromptLaneOverlayReply;
 import world.willfrog.racing.idl.RacingError;
 import world.willfrog.racing.idl.RuntimeIdentity;
+import world.willfrog.racing.idl.SetPromptLaneOverlayRequest;
+import world.willfrog.racing.idl.SummarizeExperimentResultReply;
+import world.willfrog.racing.idl.SummarizeExperimentResultRequest;
 import world.willfrog.racing.idl.TargetIdentity;
 
 class PromptAdminClientTest {
@@ -101,6 +110,101 @@ class PromptAdminClientTest {
         assertEquals(List.of("reject", "ok", "inline"), fake.names.subList(1, 4));
         assertEquals(List.of("lane-a", "lane-b", ""), fake.routeTags.subList(1, 4));
         assertEquals(2, fake.opened);
+    }
+
+    @Test
+    void promptFailureContinuesOverlayAndSummaryOnSameConnection(@TempDir Path dir) throws Exception {
+        writeRequest(dir.resolve("rejected.json"), "reject", "lane-a");
+        Path overlay = dir.resolve("overlay.json");
+        JSON.writeValue(overlay.toFile(), overlayRequestMap("", "", "lane-c"));
+        Path summary = dir.resolve("summary.json");
+        JSON.writeValue(summary.toFile(), summarizeRequestMap());
+        Path batch = dir.resolve("batch.json");
+        JSON.writeValue(batch.toFile(), List.of(
+                Map.of("operation", "CreatePrompt", "request", "rejected.json", "key", "rejected"),
+                Map.of("operation", "SetPromptLaneOverlay", "request", "overlay.json", "key", "overlay"),
+                Map.of("operation", "SummarizeExperimentResult", "request", "summary.json", "key", "summary")));
+        Path receipts = dir.resolve("receipts");
+        Fake fake = new Fake();
+        Function<String, String> previous = PromptAdminClient.envReader;
+        PromptAdminClient.envReader = name -> switch (name) {
+            case "AF_LANE_CREATION_ID" -> "creation-from-env";
+            case "AF_LANE_TRAFFIC_SCOPE_ID" -> "lane-from-env";
+            default -> null;
+        };
+        try {
+            Captured batched = capture(() -> PromptAdminClient.run(new String[]{
+                    "--batch", batch.toString(), "--out-dir", receipts.toString()}, factory(fake)));
+
+            assertEquals(1, batched.code());
+            assertEquals("", batched.stderr());
+            assertEquals("FAILED rejected PROMPT_DEFAULT_NOT_FOUND" + System.lineSeparator()
+                    + "OK overlay" + System.lineSeparator()
+                    + "OK summary" + System.lineSeparator(), batched.stdout());
+            assertTrue(Files.exists(receipts.resolve("rejected.json")));
+            assertTrue(Files.exists(receipts.resolve("overlay.json")));
+            assertTrue(Files.exists(receipts.resolve("summary.json")));
+            assertEquals(List.of("CreatePrompt", "SetPromptLaneOverlay", "SummarizeExperimentResult"),
+                    fake.operations);
+            assertEquals(1, fake.opened);
+            assertEquals(1, fake.overlays.size());
+            assertEquals("creation-from-env", fake.overlays.get(0).getCreationId());
+            assertEquals("lane-from-env", fake.overlays.get(0).getLaneName());
+            assertEquals(List.of("lane-a", "lane-c", ""), fake.routeTags);
+        } finally {
+            PromptAdminClient.envReader = previous;
+        }
+    }
+
+    @Test
+    void overlayKeepsExplicitCreationId(@TempDir Path dir) throws Exception {
+        Path overlay = dir.resolve("overlay.json");
+        JSON.writeValue(overlay.toFile(), overlayRequestMap("explicit-creation", "explicit-lane", "lane-c"));
+        Path batch = dir.resolve("batch.json");
+        JSON.writeValue(batch.toFile(), List.of(
+                Map.of("operation", "SetPromptLaneOverlay", "request", "overlay.json", "key", "overlay")));
+        Fake fake = new Fake();
+        Function<String, String> previous = PromptAdminClient.envReader;
+        PromptAdminClient.envReader = name -> switch (name) {
+            case "AF_LANE_CREATION_ID" -> "creation-from-env";
+            case "AF_LANE_TRAFFIC_SCOPE_ID" -> "lane-from-env";
+            case "AF_LANE_TAG" -> "tag-from-env";
+            default -> null;
+        };
+        try {
+            Captured batched = capture(() -> PromptAdminClient.run(new String[]{
+                    "--batch", batch.toString(), "--out-dir", dir.resolve("receipts").toString()}, factory(fake)));
+            assertEquals(0, batched.code());
+            assertEquals("explicit-creation", fake.overlays.get(0).getCreationId());
+            assertEquals("explicit-lane", fake.overlays.get(0).getLaneName());
+        } finally {
+            PromptAdminClient.envReader = previous;
+        }
+    }
+
+    @Test
+    void overlayFallsBackToLaneTagWhenTrafficScopeMissing(@TempDir Path dir) throws Exception {
+        Path overlay = dir.resolve("overlay.json");
+        JSON.writeValue(overlay.toFile(), overlayRequestMap("", "", "lane-c"));
+        Path batch = dir.resolve("batch.json");
+        JSON.writeValue(batch.toFile(), List.of(
+                Map.of("operation", "SetPromptLaneOverlay", "request", "overlay.json", "key", "overlay")));
+        Fake fake = new Fake();
+        Function<String, String> previous = PromptAdminClient.envReader;
+        PromptAdminClient.envReader = name -> switch (name) {
+            case "AF_LANE_CREATION_ID" -> "creation-from-env";
+            case "AF_LANE_TAG" -> "tag-from-env";
+            default -> null;
+        };
+        try {
+            Captured batched = capture(() -> PromptAdminClient.run(new String[]{
+                    "--batch", batch.toString(), "--out-dir", dir.resolve("receipts").toString()}, factory(fake)));
+            assertEquals(0, batched.code());
+            assertEquals("creation-from-env", fake.overlays.get(0).getCreationId());
+            assertEquals("tag-from-env", fake.overlays.get(0).getLaneName());
+        } finally {
+            PromptAdminClient.envReader = previous;
+        }
     }
 
     @Test
@@ -210,6 +314,23 @@ class PromptAdminClientTest {
         assertTrue(captured.stdout().contains("--batch"));
         assertTrue(captured.stdout().contains("--out-dir"));
         assertTrue(captured.stdout().contains("OK <key>"));
+        assertTrue(captured.stdout().contains("CreateExperiment"));
+        assertTrue(captured.stdout().contains("SaveExperimentDraft"));
+        assertTrue(captured.stdout().contains("PublishExperiment"));
+        assertTrue(captured.stdout().contains("StartExperiment"));
+        assertTrue(captured.stdout().contains("PauseExperiment"));
+        assertTrue(captured.stdout().contains("ResumeExperiment"));
+        assertTrue(captured.stdout().contains("EndExperiment"));
+        assertTrue(captured.stdout().contains("GetExperiment"));
+        assertTrue(captured.stdout().contains("ListExperiments"));
+        assertTrue(captured.stdout().contains("SetPromptLaneOverlay"));
+        assertTrue(captured.stdout().contains("GetPromptLaneOverlay"));
+        assertTrue(captured.stdout().contains("CloseLaneCreation"));
+        assertTrue(captured.stdout().contains("QueryExperimentResult"));
+        assertTrue(captured.stdout().contains("SummarizeExperimentResult"));
+        assertTrue(captured.stdout().contains("ReadAssignmentHistory"));
+        assertTrue(captured.stdout().contains("ReadPromptSetVersionHistory"));
+        assertTrue(captured.stdout().contains("ReadPromptVersionHistory"));
     }
 
     @Test
@@ -295,6 +416,30 @@ class PromptAdminClientTest {
         return request;
     }
 
+    private static Map<String, Object> overlayRequestMap(String creationId, String laneName, String routeTag) {
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("environment", "beta");
+        target.put("targetScopeInstanceId", "scope-1");
+        target.put("targetRouteTag", routeTag);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("context", Map.of("target", target));
+        request.put("environment", "beta");
+        request.put("laneName", laneName);
+        request.put("creationId", creationId);
+        request.put("businessKey", "search");
+        request.put("expectedRevision", 0);
+        request.put("version", Map.of("promptSetId", "set-1", "version", 1));
+        return request;
+    }
+
+    private static Map<String, Object> summarizeRequestMap() {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("environment", "beta");
+        request.put("scopeInstanceId", "scope-1");
+        request.put("experimentId", "exp-1");
+        return request;
+    }
+
     private static PromptAdminClient.SessionFactory factory(Fake fake) {
         return settings -> {
             fake.opened++;
@@ -323,21 +468,41 @@ class PromptAdminClientTest {
     private static final class Fake implements PromptAdminClient.RemoteSession {
         private final List<String> names = new ArrayList<>();
         private final List<String> routeTags = new ArrayList<>();
+        private final List<String> operations = new ArrayList<>();
+        private final List<SetPromptLaneOverlayRequest> overlays = new ArrayList<>();
         private int opened;
 
         @Override
         public Message invoke(String operation, Class<? extends Message> type, Message request, TargetIdentity target) {
-            CreatePromptRequest create = (CreatePromptRequest) request;
-            names.add(create.getName());
+            operations.add(operation);
             routeTags.add(target.getTargetRouteTag());
-            if (create.getName().equals("reject")) {
+            if (request instanceof CreatePromptRequest create) {
+                names.add(create.getName());
+                if (create.getName().equals("reject")) {
+                    return PromptDetailsReply.newBuilder()
+                            .setError(RacingError.newBuilder().setCode("PROMPT_DEFAULT_NOT_FOUND").setMessage("该业务尚未设置默认集合").build())
+                            .setActualTarget(actualFrom(target))
+                            .build();
+                }
                 return PromptDetailsReply.newBuilder()
-                        .setError(RacingError.newBuilder().setCode("PROMPT_DEFAULT_NOT_FOUND").setMessage("该业务尚未设置默认集合").build())
+                        .setPrompt(PromptDetails.getDefaultInstance())
                         .setActualTarget(actualFrom(target))
                         .build();
             }
-            return PromptDetailsReply.newBuilder()
-                    .setPrompt(PromptDetails.getDefaultInstance())
+            if (request instanceof SetPromptLaneOverlayRequest overlay) {
+                overlays.add(overlay);
+                return PromptLaneOverlayReply.newBuilder()
+                        .setOverlay(PromptLaneOverlay.getDefaultInstance())
+                        .setActualTarget(actualFrom(target))
+                        .build();
+            }
+            if (request instanceof SummarizeExperimentResultRequest) {
+                return SummarizeExperimentResultReply.newBuilder()
+                        .setSummary(ExperimentResultSummary.getDefaultInstance())
+                        .build();
+            }
+            return ExperimentRecordReply.newBuilder()
+                    .setExperiment(ExperimentRecord.getDefaultInstance())
                     .setActualTarget(actualFrom(target))
                     .build();
         }

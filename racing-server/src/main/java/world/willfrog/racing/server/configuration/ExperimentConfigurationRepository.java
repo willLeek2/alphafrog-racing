@@ -32,4 +32,6 @@ public interface ExperimentConfigurationRepository {
     PublishedExperimentConfiguration findVersion(ExperimentScope scope, String experimentId, long version);
 
     List<ExperimentOperation> listOperations(ExperimentScope scope, String experimentId, int offset, int limit);
+
+    List<ExperimentRecord> lockCloseableLaneExperiments(String environment, String creationId);
 }

@@ -110,6 +110,11 @@ public class MyBatisExperimentConfigurationRepository implements ExperimentConfi
                 .map(json -> parse(json, ExperimentOperation.newBuilder()).build()).toList();
     }
 
+    @Override
+    public List<ExperimentRecord> lockCloseableLaneExperiments(String environment, String creationId) {
+        return mapper.lockCloseableLaneExperiments(environment, creationId).stream().map(this::record).toList();
+    }
+
     private ExperimentRecord record(Map<String, Object> row) {
         if (row == null) return null;
         ExperimentScope scope = ExperimentScope.newBuilder().setEnvironment(text(row, "environment"))
@@ -128,6 +133,8 @@ public class MyBatisExperimentConfigurationRepository implements ExperimentConfi
         if (row.get("final_json") != null)
             record.setFinalRecord(parse(text(row, "final_json"), ExperimentFinalRecord.newBuilder()));
         if (row.get("deleted_at") != null) record.setDeletedAt(time(row, "deleted_at"));
+        if (row.get("lane_name") != null) record.setLaneName(text(row, "lane_name"));
+        if (row.get("caller_creation_id") != null) record.setCallerCreationId(text(row, "caller_creation_id"));
         return record.build();
     }
 
@@ -151,6 +158,8 @@ public class MyBatisExperimentConfigurationRepository implements ExperimentConfi
         row.put("deleted_at", record.getDeletedAt().isEmpty() ? null : record.getDeletedAt());
         row.put("created_at", record.getCreatedAt());
         row.put("updated_at", record.getUpdatedAt());
+        row.put("lane_name", record.getLaneName().isBlank() ? null : record.getLaneName());
+        row.put("caller_creation_id", record.getCallerCreationId().isBlank() ? null : record.getCallerCreationId());
         return row;
     }
 

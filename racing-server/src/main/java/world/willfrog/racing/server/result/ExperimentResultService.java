@@ -23,10 +23,9 @@ import world.willfrog.racing.idl.QueryExperimentResultRequest;
 import world.willfrog.racing.idl.SummarizeExperimentResultRequest;
 import world.willfrog.racing.idl.SupplementExperimentResultRequest;
 import world.willfrog.racing.server.configuration.ExperimentConfigurationRepository;
-import world.willfrog.racing.server.result.ExperimentResultMapper.AssignmentCount;
 import world.willfrog.racing.server.result.ExperimentResultMapper.FeedbackRow;
 import world.willfrog.racing.server.result.ExperimentResultMapper.ResultRow;
-import world.willfrog.racing.server.result.ExperimentResultMapper.UsageCount;
+import world.willfrog.racing.server.result.ExperimentResultMapper.SummaryCount;
 import world.willfrog.racing.server.security.RacingServiceException;
 
 /**
@@ -53,13 +52,15 @@ public class ExperimentResultService {
         ScopeFilter filter = filter(request.getEnvironment(), request.getScopeInstanceId(), request.getExperimentId(),
                 request.hasConfigurationVersion() ? request.getConfigurationVersion() : null,
                 request.getAdoptedValueJson());
+        String usageId = optionalUsageId(request.getUsageId());
         int limit = limit(request.getLimit());
         int offset = offset(request.getOffset());
         ExperimentScope scope = scope(filter);
         Map<String, String> modes = new HashMap<>();
         ExperimentResultPage.Builder page = ExperimentResultPage.newBuilder();
         for (ResultRow row : results.query(filter.environment(), filter.scopeInstanceId(), filter.experimentId(),
-                filter.configurationVersion(), filter.adoptedValueJson(), limit, offset)) {
+                filter.configurationVersion(), filter.adoptedValueJson(), usageId, request.getIncludeDeleted(),
+                limit, offset)) {
             page.addRows(toRow(row, runMode(scope, row.experimentId(), row.configurationVersion(), modes)));
         }
         return page.build();
@@ -93,11 +94,11 @@ public class ExperimentResultService {
     }
 
     @Transactional
-    public void delete(DeleteExperimentResultRequest request) {
+    public void delete(DeleteExperimentResultRequest request, String actor) {
         Located located = locate(request.getEnvironment(), request.getScopeInstanceId(), request.getUsageId());
         FeedbackRow feedback = results.lockFeedback(located.usageId());
         if (feedback != null) {
-            results.deleteFeedback(located.usageId());
+            results.softDeleteFeedback(located.usageId(), token(actor, "删除操作者"));
         }
     }
 
@@ -109,24 +110,18 @@ public class ExperimentResultService {
         String requestedMode = runModeFilter(request.getRunMode());
         ExperimentScope scope = scope(filter);
         Map<String, String> modes = new HashMap<>();
-        Map<VersionKey, Long> assignments = new HashMap<>();
-        for (AssignmentCount count : results.countAssignments(filter.environment(), filter.scopeInstanceId(),
-                filter.experimentId(), filter.configurationVersion())) {
-            assignments.put(new VersionKey(count.experimentId(), count.configurationVersion()), count.assignmentCount());
-        }
         ExperimentResultSummary.Builder summary = ExperimentResultSummary.newBuilder();
-        for (UsageCount count : results.countUsage(filter.environment(), filter.scopeInstanceId(),
+        for (SummaryCount count : results.summarize(filter.environment(), filter.scopeInstanceId(),
                 filter.experimentId(), filter.configurationVersion(), filter.adoptedValueJson())) {
             String mode = runMode(scope, count.experimentId(), count.configurationVersion(), modes);
             if (requestedMode != null && !requestedMode.equals(mode)) {
                 continue;
             }
-            Long assignmentCount = assignments.get(new VersionKey(count.experimentId(), count.configurationVersion()));
             ExperimentResultSummaryGroup.Builder group = ExperimentResultSummaryGroup.newBuilder()
-                    .setExperimentId(count.experimentId())
-                    .setAdoptedValueJson(count.adoptedValueJson() == null ? "" : count.adoptedValueJson())
+                    .setExperimentId(nullToEmpty(count.experimentId()))
+                    .setAdoptedValueJson(nullToEmpty(count.adoptedValueJson()))
                     .setRunMode(mode)
-                    .setAssignmentCount(assignmentCount == null ? 0 : assignmentCount)
+                    .setAssignmentCount(count.assignmentCount())
                     .setUsageCount(count.usageCount())
                     .setMissingResultCount(count.missingCount())
                     .setSampleCount(count.sampleCount());
@@ -168,7 +163,9 @@ public class ExperimentResultService {
                 .setRecordedAt(nullToEmpty(row.recordedAt()))
                 .setContentChecksum(nullToEmpty(row.contentChecksum()))
                 .setResultJson(nullToEmpty(row.resultJson()))
-                .setRunMode(runMode);
+                .setRunMode(runMode)
+                .setDeletedAt(nullToEmpty(row.deletedAt()))
+                .setDeletedBy(nullToEmpty(row.deletedBy()));
         if (row.configurationVersion() != null) {
             builder.setConfigurationVersion(row.configurationVersion());
         }
@@ -260,6 +257,13 @@ public class ExperimentResultService {
         return left.equals(right);
     }
 
+    private static String optionalUsageId(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        return canonicalUuid(value);
+    }
+
     private static String canonicalUuid(String value) {
         String token = token(value, "使用行编号");
         try {
@@ -300,8 +304,5 @@ public class ExperimentResultService {
     }
 
     private record Located(String usageId) {
-    }
-
-    private record VersionKey(String experimentId, Long configurationVersion) {
     }
 }

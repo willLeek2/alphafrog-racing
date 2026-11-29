@@ -13,9 +13,10 @@ public class ExperimentResultRepository {
     }
 
     public List<ExperimentResultMapper.ResultRow> query(String environment, String scopeInstanceId,
-            String experimentId, Long configurationVersion, String adoptedValueJson, int limit, int offset) {
+            String experimentId, Long configurationVersion, String adoptedValueJson, String usageId,
+            boolean includeDeleted, int limit, int offset) {
         return mapper.query(environment, scopeInstanceId, experimentId, configurationVersion, adoptedValueJson,
-                limit, offset);
+                usageId, includeDeleted, limit, offset);
     }
 
     public ExperimentResultMapper.ResultRow lockUsage(String environment, String scopeInstanceId, String usageId) {
@@ -34,17 +35,12 @@ public class ExperimentResultRepository {
         mapper.updateFeedback(usageId, resultJson);
     }
 
-    public void deleteFeedback(String usageId) {
-        mapper.deleteFeedback(usageId);
+    public void softDeleteFeedback(String usageId, String actor) {
+        mapper.softDeleteFeedback(usageId, actor);
     }
 
-    public List<ExperimentResultMapper.AssignmentCount> countAssignments(String environment, String scopeInstanceId,
-            String experimentId, Long configurationVersion) {
-        return mapper.countAssignments(environment, scopeInstanceId, experimentId, configurationVersion);
-    }
-
-    public List<ExperimentResultMapper.UsageCount> countUsage(String environment, String scopeInstanceId,
+    public List<ExperimentResultMapper.SummaryCount> summarize(String environment, String scopeInstanceId,
             String experimentId, Long configurationVersion, String adoptedValueJson) {
-        return mapper.countUsage(environment, scopeInstanceId, experimentId, configurationVersion, adoptedValueJson);
+        return mapper.summarize(environment, scopeInstanceId, experimentId, configurationVersion, adoptedValueJson);
     }
 }

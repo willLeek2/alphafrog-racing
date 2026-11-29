@@ -87,3 +87,15 @@ message ConfirmRuntimeContextReply {
     RacingError error = 2;
   }
 }
+
+// 只读探活。请求可以不带目标，或只带 TargetIdentity。三类角色都可以调用。
+message PingRacingRequest {
+  TargetIdentity target = 1;
+}
+
+message PingRacingReply {
+  oneof result {
+    RuntimeIdentity actual_target = 1;
+    RacingError error = 2;
+  }
+}

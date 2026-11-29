@@ -12,8 +12,8 @@ import org.springframework.transaction.TransactionException;
 import world.willfrog.racing.server.evaluation.ExperimentEvaluationService;
 import world.willfrog.racing.server.history.ExperimentHistoryService;
 import world.willfrog.racing.server.input.ModelInputService;
+import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.result.ExperimentResultService;
-import world.willfrog.racing.server.security.DeveloperAuthorization;
 import world.willfrog.racing.server.usage.ExperimentUsageService;
 import world.willfrog.racing.idl.ConfirmRuntimeContextReply;
 import world.willfrog.racing.idl.ConfirmRuntimeContextRequest;
@@ -37,9 +37,9 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
     private final ObjectProvider<PromptSelectionService> promptSelections;
     private final ObjectProvider<DefaultPromptReferenceService> promptReferences;
     private final ObjectProvider<ExperimentHistoryService> histories;
-    private final DeveloperAuthorization developers;
     private final ObjectProvider<ExperimentResultService> results;
     private final ObjectProvider<ExperimentUsageService> usages;
+    private final ObjectProvider<LaneCreationService> laneCreations;
 
     public RacingServiceImpl(ServiceAuthorization authorization,
             ObjectProvider<ExperimentEvaluationService> evaluations,
@@ -51,9 +51,9 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             ObjectProvider<PromptSelectionService> promptSelections,
             ObjectProvider<DefaultPromptReferenceService> promptReferences,
             ObjectProvider<ExperimentHistoryService> histories,
-            DeveloperAuthorization developers,
             ObjectProvider<ExperimentResultService> results,
-            ObjectProvider<ExperimentUsageService> usages) {
+            ObjectProvider<ExperimentUsageService> usages,
+            ObjectProvider<LaneCreationService> laneCreations) {
         this.authorization = authorization;
         this.evaluations = evaluations;
         this.configurations = configurations;
@@ -64,9 +64,9 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
         this.promptSelections = promptSelections;
         this.promptReferences = promptReferences;
         this.histories = histories;
-        this.developers = developers;
         this.results = results;
         this.usages = usages;
+        this.laneCreations = laneCreations;
     }
 
     /** 输入服务的事务代理提交成功后才会返回，入口据此封装保存回执。 */
@@ -1057,7 +1057,7 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             if (request == null) {
                 throw RacingServiceException.failure("INVALID_ARGUMENT", "实验结果查询请求缺失");
             }
-            developers.authorize(DeveloperAuthorization.QUERY_EXPERIMENT_RESULT, request.getEnvironment(),
+            authorization.authorize("QueryExperimentResult", request.getEnvironment(),
                     request.getScopeInstanceId());
             return QueryExperimentResultReply.newBuilder().setPage(resultService().query(request)).build();
         } catch (RacingServiceException failure) {
@@ -1074,7 +1074,7 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             if (request == null) {
                 throw RacingServiceException.failure("INVALID_ARGUMENT", "实验结果补充请求缺失");
             }
-            developers.authorize(DeveloperAuthorization.SUPPLEMENT_EXPERIMENT_RESULT, request.getEnvironment(),
+            authorization.authorize("SupplementExperimentResult", request.getEnvironment(),
                     request.getScopeInstanceId());
             resultService().supplement(request);
             return SupplementExperimentResultReply.newBuilder().setAccepted(ExperimentResultAccepted.getDefaultInstance())
@@ -1093,7 +1093,7 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             if (request == null) {
                 throw RacingServiceException.failure("INVALID_ARGUMENT", "实验结果修正请求缺失");
             }
-            developers.authorize(DeveloperAuthorization.CORRECT_EXPERIMENT_RESULT, request.getEnvironment(),
+            authorization.authorize("CorrectExperimentResult", request.getEnvironment(),
                     request.getScopeInstanceId());
             resultService().correct(request);
             return CorrectExperimentResultReply.newBuilder().setAccepted(ExperimentResultAccepted.getDefaultInstance())
@@ -1112,9 +1112,9 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             if (request == null) {
                 throw RacingServiceException.failure("INVALID_ARGUMENT", "实验结果删除请求缺失");
             }
-            developers.authorize(DeveloperAuthorization.DELETE_EXPERIMENT_RESULT, request.getEnvironment(),
-                    request.getScopeInstanceId());
-            resultService().delete(request);
+            String actor = authorization.authorize("DeleteExperimentResult",
+                    request.getEnvironment(), request.getScopeInstanceId()).principal();
+            resultService().delete(request, actor);
             return DeleteExperimentResultReply.newBuilder().setAccepted(ExperimentResultAccepted.getDefaultInstance())
                     .build();
         } catch (RacingServiceException failure) {
@@ -1131,7 +1131,7 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
             if (request == null) {
                 throw RacingServiceException.failure("INVALID_ARGUMENT", "实验结果汇总请求缺失");
             }
-            developers.authorize(DeveloperAuthorization.QUERY_EXPERIMENT_RESULT, request.getEnvironment(),
+            authorization.authorize("SummarizeExperimentResult", request.getEnvironment(),
                     request.getScopeInstanceId());
             return SummarizeExperimentResultReply.newBuilder().setSummary(resultService().summarize(request)).build();
         } catch (RacingServiceException failure) {
@@ -1139,6 +1139,86 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
         } catch (DataAccessException | TransactionException failure) {
             return SummarizeExperimentResultReply.newBuilder().setError(RacingError.newBuilder()
                     .setCode("PERSISTENCE_UNCONFIRMED").setMessage("实验结果汇总尚未确认，请用原范围重新查询")).build();
+        }
+    }
+
+    @Override
+    public CloseLaneCreationReply closeLaneCreation(CloseLaneCreationRequest request) {
+        var reply = CloseLaneCreationReply.newBuilder();
+        try {
+            if (request == null || !request.hasContext()) {
+                throw RacingServiceException.failure("INVALID_ARGUMENT", "关闭泳道创建编号请求缺少运行上下文");
+            }
+            var call = authorization.authorize("CloseLaneCreation", request.getContext());
+            reply.setActualTarget(call.actualTarget());
+            var service = laneCreations.getIfAvailable();
+            if (service == null) throw RacingServiceException.failure("SCOPE_UNAVAILABLE", "泳道创建编号服务尚未配置");
+            return reply.setCreation(service.close(call, request)).build();
+        } catch (RacingServiceException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (ExperimentConfigurationException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (PromptBusinessException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (DataAccessException | TransactionException failure) {
+            return reply.setError(RacingError.newBuilder().setCode("PERSISTENCE_UNCONFIRMED")
+                    .setMessage("泳道创建编号关闭尚未确认，请重新查询当前状态")).build();
+        }
+    }
+
+    @Override
+    public PromptLaneOverlayReply setPromptLaneOverlay(SetPromptLaneOverlayRequest request) {
+        var reply = PromptLaneOverlayReply.newBuilder();
+        try {
+            if (request == null || !request.hasContext()) {
+                throw RacingServiceException.failure("INVALID_ARGUMENT", "覆盖写入请求缺少运行上下文");
+            }
+            var call = authorization.authorize("SetPromptLaneOverlay", request.getContext());
+            reply.setActualTarget(call.actualTarget());
+            var service = laneCreations.getIfAvailable();
+            if (service == null) throw RacingServiceException.failure("SCOPE_UNAVAILABLE", "泳道创建编号服务尚未配置");
+            return reply.setOverlay(service.setOverlay(call, request)).build();
+        } catch (RacingServiceException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (PromptBusinessException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (DataAccessException | TransactionException failure) {
+            return reply.setError(RacingError.newBuilder().setCode("PERSISTENCE_UNCONFIRMED")
+                    .setMessage("覆盖写入尚未确认，请重新查询当前状态")).build();
+        }
+    }
+
+    @Override
+    public PromptLaneOverlayReply getPromptLaneOverlay(GetPromptLaneOverlayRequest request) {
+        var reply = PromptLaneOverlayReply.newBuilder();
+        try {
+            if (request == null || !request.hasContext()) {
+                throw RacingServiceException.failure("INVALID_ARGUMENT", "覆盖查询请求缺少运行上下文");
+            }
+            var call = authorization.authorize("GetPromptLaneOverlay", request.getContext());
+            reply.setActualTarget(call.actualTarget());
+            var service = laneCreations.getIfAvailable();
+            if (service == null) throw RacingServiceException.failure("SCOPE_UNAVAILABLE", "泳道创建编号服务尚未配置");
+            return reply.setOverlay(service.getOverlay(call, request)).build();
+        } catch (RacingServiceException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (PromptBusinessException failure) {
+            return reply.setError(failure.error()).build();
+        } catch (DataAccessException | TransactionException failure) {
+            return reply.setError(RacingError.newBuilder().setCode("PERSISTENCE_UNCONFIRMED")
+                    .setMessage("覆盖查询尚未确认，请重新查询当前状态")).build();
+        }
+    }
+
+    @Override
+    public PingRacingReply pingRacing(PingRacingRequest request) {
+        var reply = PingRacingReply.newBuilder();
+        try {
+            var call = authorization.authorizePing(request == null
+                    ? PingRacingRequest.getDefaultInstance() : request);
+            return reply.setActualTarget(call.actualTarget()).build();
+        } catch (RacingServiceException failure) {
+            return reply.setError(failure.error()).build();
         }
     }
 

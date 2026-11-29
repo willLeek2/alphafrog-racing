@@ -1,25 +1,24 @@
 package world.willfrog.racing.server.cli;
 
 import com.google.protobuf.util.JsonFormat;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import org.apache.dubbo.common.constants.CommonConstants;
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;
 import org.apache.dubbo.config.bootstrap.DubboBootstrap;
 import org.apache.dubbo.rpc.RpcContext;
-import world.willfrog.racing.idl.HelloReply;
-import world.willfrog.racing.idl.HelloRequest;
-import world.willfrog.racing.idl.HelloService;
+import world.willfrog.racing.idl.PingRacingReply;
+import world.willfrog.racing.idl.PingRacingRequest;
+import world.willfrog.racing.idl.RacingService;
+import world.willfrog.racing.server.security.ServiceAuthorization;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Set;
-
-/** 使用生成的 Dubbo 接口发送真实 RPC，核对响应中的部署身份。 */
+/** 使用生成的 Dubbo 接口调用 RacingService.PingRacing，凭据从环境放入附件。 */
 public final class RpcSmokeClient {
 
-    private static final Set<String> OPTIONS = Set.of("--url", "--name", "--lane", "--timeout-ms",
-            "--expected-deployment-id", "--expected-scope-id", "--expected-generation-id");
+    private static final Set<String> OPTIONS = Set.of("--url", "--lane", "--timeout-ms", "--expected-scope-id");
 
     private RpcSmokeClient() {
     }
@@ -30,11 +29,13 @@ public final class RpcSmokeClient {
 
     private static int run(String[] args) {
         if (args.length == 1 && "--help".equals(args[0])) {
-            System.out.println("rpc_smoke.sh [--url tri://host:port] [--name name] [--lane tag] "
-                    + "[--expected-deployment-id id] [--expected-scope-id id] "
-                    + "[--expected-generation-id id] [--timeout-ms 5000]\n"
+            System.out.println("rpc_smoke.sh [--url tri://host:port] [--lane tag] "
+                    + "[--expected-scope-id id] [--timeout-ms 5000]\n"
+                    + "凭据从 RACING_SERVICE_KEY_ID 与 RACING_SERVICE_TOKEN 读取，放入 "
+                    + ServiceAuthorization.KEY_ID_ATTACHMENT + " / "
+                    + ServiceAuthorization.TOKEN_ATTACHMENT + "。\n"
                     + "未指定 --url 时，通过 RACING_REGISTRY_ADDRESS 或 DUBBO_REGISTRY_ADDRESS 发现服务；"
-                    + "--lane 仅用于服务发现模式。");
+                    + "--lane 仅用于服务发现模式。不核对应答里的构建代际。");
             return 0;
         }
         DubboBootstrap bootstrap = null;
@@ -48,6 +49,8 @@ public final class RpcSmokeClient {
             if (directUrl != null && lane != null) {
                 throw new IllegalArgumentException("Lane verification requires service discovery");
             }
+            String keyId = requiredEnv("RACING_SERVICE_KEY_ID");
+            String token = requiredEnv("RACING_SERVICE_TOKEN");
             String registryAddress = System.getenv("RACING_REGISTRY_ADDRESS");
             if (registryAddress == null || registryAddress.isBlank()) {
                 registryAddress = System.getenv("DUBBO_REGISTRY_ADDRESS");
@@ -68,8 +71,8 @@ public final class RpcSmokeClient {
                 registry.setPassword(System.getenv("DUBBO_REGISTRY_PASSWORD"));
             }
 
-            ReferenceConfig<HelloService> reference = new ReferenceConfig<>();
-            reference.setInterface(HelloService.class);
+            ReferenceConfig<RacingService> reference = new ReferenceConfig<>();
+            reference.setInterface(RacingService.class);
             reference.setProtocol("tri");
             reference.setInjvm(false);
             reference.setCheck(true);
@@ -87,26 +90,27 @@ public final class RpcSmokeClient {
 
             bootstrap = DubboBootstrap.getInstance().application(application).registry(registry).reference(reference);
             bootstrap.start();
+            RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.KEY_ID_ATTACHMENT, keyId);
+            RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.TOKEN_ATTACHMENT, token);
             if (lane != null && !lane.isBlank()) {
                 RpcContext.getClientAttachment().setAttachment(CommonConstants.TAG_KEY, lane);
-                // 选中泳道没有可用提供者时拒绝调用，避免回落到主环境。
                 RpcContext.getClientAttachment().setAttachment("dubbo.force.tag", "true");
             }
-            String name = options.getOrDefault("--name", "");
-            HelloReply reply = reference.get().sayHello(HelloRequest.newBuilder().setName(name).build());
-            boolean matches = (name.isBlank() ? "Hello World" : "Hello World, " + name).equals(reply.getMessage())
-                    && matches(options.get("--expected-deployment-id"), reply.getDeploymentId())
-                    && matches(options.getOrDefault("--expected-scope-id", lane), reply.getTrafficScopeId())
-                    && matches(options.get("--expected-generation-id"), reply.getDeploymentGenerationId());
+            PingRacingReply reply = reference.get().pingRacing(PingRacingRequest.getDefaultInstance());
+            boolean matches = reply.hasActualTarget()
+                    && !reply.hasError()
+                    && matches(options.get("--expected-scope-id"),
+                            reply.getActualTarget().getScopeInstanceId());
             System.out.println("RACING_RPC_SMOKE_RESULT=" + JsonFormat.printer()
                     .omittingInsignificantWhitespace().print(reply));
             System.out.println("RACING_RPC_SMOKE_MATCH=" + matches);
             return matches ? 0 : 1;
         } catch (Exception error) {
-            // 仅输出错误类别，供自动执行器判断结果。
             System.err.println("RACING_RPC_SMOKE_ERROR=" + error.getClass().getSimpleName());
             return 1;
         } finally {
+            RpcContext.getClientAttachment().removeAttachment(ServiceAuthorization.KEY_ID_ATTACHMENT);
+            RpcContext.getClientAttachment().removeAttachment(ServiceAuthorization.TOKEN_ATTACHMENT);
             RpcContext.getClientAttachment().removeAttachment(CommonConstants.TAG_KEY);
             RpcContext.getClientAttachment().removeAttachment("dubbo.force.tag");
             if (bootstrap != null) {
@@ -116,7 +120,15 @@ public final class RpcSmokeClient {
     }
 
     private static boolean matches(String expected, String actual) {
-        return expected == null || expected.equals(actual);
+        return expected == null || expected.isBlank() || expected.equals(actual);
+    }
+
+    private static String requiredEnv(String key) {
+        String value = System.getenv(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("Missing " + key);
+        }
+        return value;
     }
 
     private static Map<String, String> parseOptions(String[] args) {

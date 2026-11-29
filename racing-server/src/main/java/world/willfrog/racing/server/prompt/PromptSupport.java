@@ -9,7 +9,7 @@ import world.willfrog.racing.idl.*;
 import world.willfrog.racing.server.security.AuthorizedCall;
 
 /** 统一核对业务范围、修订和序列化格式。 */
-final class PromptSupport {
+public final class PromptSupport {
 
     private PromptSupport() {
     }
@@ -21,13 +21,13 @@ final class PromptSupport {
                                                       .build());
     }
 
-    static void require(boolean value, String code, String message) {
+    public static void require(boolean value, String code, String message) {
         if (!value) {
             throw error(code, message);
         }
     }
 
-    static void text(String value, String field) {
+    public static void text(String value, String field) {
         require(value != null && !value.isBlank() && value.indexOf('\0') < 0, "INVALID_ARGUMENT", "需要提供有效字段：" + field);
     }
 
@@ -61,7 +61,7 @@ final class PromptSupport {
         call.requireReadableSource(scope.getEnvironment(), scope.getScopeInstanceId());
     }
 
-    static void revision(long actual, long expected) {
+    public static void revision(long actual, long expected) {
         require(actual == expected, "REVISION_CONFLICT", "内容已变化，请刷新后重新提交");
     }
 
@@ -85,7 +85,7 @@ final class PromptSupport {
                                  .build();
     }
 
-    static PromptModificationInfo modification(AuthorizedCall call, String action) {
+    public static PromptModificationInfo modification(AuthorizedCall call, String action) {
         return PromptModificationInfo.newBuilder()
                                      .setPrincipal(call.principal())
                                      .setModifiedAt(now())

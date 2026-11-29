@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import world.willfrog.racing.idl.*;
+import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.security.AuthorizedCall;
 
 /**
@@ -20,10 +21,14 @@ public class DefaultPromptReferenceService implements PromptReferenceService {
 
     private final PromptSetVersionResolver sets;
 
-    public DefaultPromptReferenceService(PromptRepository repository, PromptReadService reads, PromptSetVersionResolver sets) {
+    private final LaneCreationService laneCreations;
+
+    public DefaultPromptReferenceService(PromptRepository repository, PromptReadService reads,
+            PromptSetVersionResolver sets, LaneCreationService laneCreations) {
         this.repository = repository;
         this.reads = reads;
         this.sets = sets;
+        this.laneCreations = laneCreations;
     }
 
     @Override
@@ -106,6 +111,11 @@ public class DefaultPromptReferenceService implements PromptReferenceService {
             require(repository.setVersion(target.getPromptSetVersion(), true) != null, "PROMPT_SET_VERSION_NOT_FOUND", "指定集合版本不存在");
         }
         long count = repository.referenceCount(target);
+        count += repository.rootSelectionCount(target);
+        if (target.hasPromptSetVersion()) {
+            count += repository.defaultSetPointerCount(target.getPromptSetVersion());
+            count += laneCreations.countOverlays(target.getPromptSetVersion());
+        }
         if (count > 0) {
             return DeletePromptTargetReply.newBuilder()
                                           .setActualTarget(call.actualTarget())

@@ -11,6 +11,7 @@ import "experiment_configuration.proto";
 import "experiment_history.proto";
 import "experiment_result.proto";
 import "experiment_usage.proto";
+import "lane.proto";
 
 // 业务入口统一鉴权与目标核对，再委托给各自业务服务。
 service RacingService {
@@ -63,4 +64,8 @@ service RacingService {
   rpc CorrectExperimentResult(CorrectExperimentResultRequest) returns (CorrectExperimentResultReply);
   rpc DeleteExperimentResult(DeleteExperimentResultRequest) returns (DeleteExperimentResultReply);
   rpc SummarizeExperimentResult(SummarizeExperimentResultRequest) returns (SummarizeExperimentResultReply);
+  rpc CloseLaneCreation(CloseLaneCreationRequest) returns (CloseLaneCreationReply);
+  rpc SetPromptLaneOverlay(SetPromptLaneOverlayRequest) returns (PromptLaneOverlayReply);
+  rpc GetPromptLaneOverlay(GetPromptLaneOverlayRequest) returns (PromptLaneOverlayReply);
+  rpc PingRacing(PingRacingRequest) returns (PingRacingReply);
 }

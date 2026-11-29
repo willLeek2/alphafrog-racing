@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Message;
 import com.google.protobuf.util.JsonFormat;
 import java.lang.reflect.Method;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import org.apache.dubbo.common.constants.CommonConstants;
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
@@ -41,6 +43,7 @@ public final class PromptAdminClient {
     private static final String FORCE_TAG = "dubbo.force.tag";
     private static final Set<String> OPTIONS = Set.of(
             "--operation", "--request", "--url", "--timeout-ms", "--batch", "--out-dir");
+    static Function<String, String> envReader = System::getenv;
     private static final Map<String, Class<? extends Message>> REQUESTS = Map.ofEntries(
             Map.entry("CreatePrompt", CreatePromptRequest.class),
             Map.entry("UpdatePromptMetadata", UpdatePromptMetadataRequest.class),
@@ -66,7 +69,24 @@ public final class PromptAdminClient {
             Map.entry("DeletePromptVersion", DeletePromptVersionRequest.class),
             Map.entry("DeletePromptSetVersion", DeletePromptSetVersionRequest.class),
             Map.entry("StoreModelInput", StoreModelInputRequest.class),
-            Map.entry("GetModelInput", GetModelInputRequest.class));
+            Map.entry("GetModelInput", GetModelInputRequest.class),
+            Map.entry("CloseLaneCreation", CloseLaneCreationRequest.class),
+            Map.entry("SetPromptLaneOverlay", SetPromptLaneOverlayRequest.class),
+            Map.entry("GetPromptLaneOverlay", GetPromptLaneOverlayRequest.class),
+            Map.entry("CreateExperiment", CreateExperimentRequest.class),
+            Map.entry("SaveExperimentDraft", SaveExperimentDraftRequest.class),
+            Map.entry("PublishExperiment", ExperimentMutationRequest.class),
+            Map.entry("StartExperiment", ExperimentMutationRequest.class),
+            Map.entry("PauseExperiment", ExperimentMutationRequest.class),
+            Map.entry("ResumeExperiment", ExperimentMutationRequest.class),
+            Map.entry("EndExperiment", EndExperimentRequest.class),
+            Map.entry("GetExperiment", GetExperimentRequest.class),
+            Map.entry("ListExperiments", ListExperimentsRequest.class),
+            Map.entry("QueryExperimentResult", QueryExperimentResultRequest.class),
+            Map.entry("SummarizeExperimentResult", SummarizeExperimentResultRequest.class),
+            Map.entry("ReadAssignmentHistory", ReadAssignmentHistoryRequest.class),
+            Map.entry("ReadPromptSetVersionHistory", ReadPromptSetVersionHistoryRequest.class),
+            Map.entry("ReadPromptVersionHistory", ReadPromptVersionHistoryRequest.class));
 
     private PromptAdminClient() { }
 
@@ -300,15 +320,54 @@ public final class PromptAdminClient {
         requireLosslessUtf8(document);
         Message.Builder builder = (Message.Builder) type.getMethod("newBuilder").invoke(null);
         JsonFormat.parser().merge(json, builder);
-        Message request = builder.build();
-        RuntimeCallContext context = (RuntimeCallContext) request.getField(
-                request.getDescriptorForType().findFieldByName("context"));
-        TargetIdentity target = context.getTarget();
-        required(target.getEnvironment());
-        required(target.getTargetScopeInstanceId());
-        required(target.getTargetDeploymentId());
-        required(target.getExpectedTargetGenerationId());
-        return new Prepared(operation, type, request, target);
+        Message request = fillOverlay(operation, builder.build());
+        return new Prepared(operation, type, request, targetOf(request));
+    }
+
+    private static Message fillOverlay(String operation, Message request) {
+        if (!"SetPromptLaneOverlay".equals(operation) || !(request instanceof SetPromptLaneOverlayRequest overlay)) {
+            return request;
+        }
+        SetPromptLaneOverlayRequest.Builder filled = overlay.toBuilder();
+        if (overlay.getCreationId().isBlank()) {
+            String creationId = env("AF_LANE_CREATION_ID");
+            if (!creationId.isBlank()) filled.setCreationId(creationId);
+        }
+        if (overlay.getLaneName().isBlank()) {
+            String laneName = env("AF_LANE_TRAFFIC_SCOPE_ID");
+            if (laneName.isBlank()) laneName = env("AF_LANE_TAG");
+            if (!laneName.isBlank()) filled.setLaneName(laneName);
+        }
+        return filled.build();
+    }
+
+    private static TargetIdentity targetOf(Message request) {
+        var contextField = request.getDescriptorForType().findFieldByName("context");
+        if (contextField != null) {
+            RuntimeCallContext context = (RuntimeCallContext) request.getField(contextField);
+            TargetIdentity target = context.getTarget();
+            required(target.getEnvironment());
+            required(target.getTargetScopeInstanceId());
+            return target;
+        }
+        return TargetIdentity.newBuilder()
+                .setEnvironment(stringField(request, "environment"))
+                .setTargetScopeInstanceId(stringField(request, "scope_instance_id"))
+                .setTargetRouteTag("")
+                .build();
+    }
+
+    private static String stringField(Message message, String name) {
+        var field = message.getDescriptorForType().findFieldByName(name);
+        if (field == null || field.isRepeated() || field.getJavaType() != FieldDescriptor.JavaType.STRING) {
+            return "";
+        }
+        return String.valueOf(message.getField(field));
+    }
+
+    private static String env(String name) {
+        String value = envReader.apply(name);
+        return value == null ? "" : value;
     }
 
     private static Outcome invokePrepared(Prepared prepared, RemoteSession session) throws Exception {
@@ -318,9 +377,13 @@ public final class PromptAdminClient {
         var selected = reply.getOneofFieldDescriptor(result);
         if (selected == null) throw new IllegalStateException("平台回复未确认结果");
         if (!selected.getName().equals("error")) {
-            RuntimeIdentity actual = (RuntimeIdentity) reply.getField(
-                    reply.getDescriptorForType().findFieldByName("actual_target"));
-            if (!matches(prepared.target(), actual)) throw new IllegalStateException("平台实际目标与请求目标不一致");
+            var actualField = reply.getDescriptorForType().findFieldByName("actual_target");
+            if (actualField != null && reply.hasField(actualField)) {
+                RuntimeIdentity actual = (RuntimeIdentity) reply.getField(actualField);
+                if (!matches(prepared.target(), actual)) {
+                    throw new IllegalStateException("平台实际目标与请求目标不一致");
+                }
+            }
         }
         String json = JsonFormat.printer().omittingInsignificantWhitespace().print(reply);
         if (selected.getName().equals("error")) {
@@ -400,9 +463,7 @@ public final class PromptAdminClient {
     private static boolean matches(TargetIdentity expected, RuntimeIdentity actual) {
         return expected.getEnvironment().equals(actual.getEnvironment())
                 && expected.getTargetScopeInstanceId().equals(actual.getScopeInstanceId())
-                && expected.getTargetDeploymentId().equals(actual.getDeploymentId())
-                && expected.getTargetRouteTag().equals(actual.getRouteTag())
-                && expected.getExpectedTargetGenerationId().equals(actual.getActualTargetGenerationId());
+                && expected.getTargetRouteTag().equals(actual.getRouteTag());
     }
 
     private static void attachment(String key, String value) {

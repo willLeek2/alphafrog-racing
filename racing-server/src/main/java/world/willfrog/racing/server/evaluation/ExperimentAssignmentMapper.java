@@ -20,6 +20,19 @@ public interface ExperimentAssignmentMapper {
             """)
     Assignment find(@Param("key") ExperimentBucket.EvaluationKey key);
 
+    @Select("""
+            SELECT assignment_id::text AS "assignmentId", value_json AS "valueJson",
+                   configuration_version AS "configurationVersion", candidate_id AS "candidateId",
+                   source_kind AS "sourceKind", business_default_source_json AS "businessDefaultSourceJson"
+            FROM racing_experiment_assignment
+            WHERE environment = #{key.environment} AND scope_instance_id = #{key.targetScopeInstanceId}
+              AND owner_namespace = #{key.ownerNamespace} AND owner_kind = #{key.ownerKind}
+              AND owner_scope_instance_id = #{key.ownerScopeInstanceId} AND root_id = #{key.rootId}
+              AND experiment_id = #{key.experimentId}
+            FOR UPDATE
+            """)
+    Assignment lock(@Param("key") ExperimentBucket.EvaluationKey key);
+
     @Insert("""
             INSERT INTO racing_experiment_assignment
                 (assignment_id, environment, scope_instance_id, owner_namespace, owner_kind,

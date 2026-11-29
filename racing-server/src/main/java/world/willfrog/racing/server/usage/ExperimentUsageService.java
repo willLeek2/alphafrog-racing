@@ -30,7 +30,7 @@ import world.willfrog.racing.server.evaluation.ExperimentBucket;
 import world.willfrog.racing.server.security.AuthorizedCall;
 import world.willfrog.racing.server.security.RacingServiceException;
 
-/** 同一次上报只保留先写入的使用事实；提交后再独立读回，避免把未落库的结果当成已保存。 */
+/** 同一次上报只保留先写入的使用事实；与分配读取在同一事务提交后返回回执。 */
 @Service
 public final class ExperimentUsageService {
     private static final ObjectMapper JSON = new ObjectMapper()
@@ -38,81 +38,47 @@ public final class ExperimentUsageService {
     private final ExperimentUsageRepository usages;
     private final ExperimentAssignmentRepository assignments;
     private final ExperimentConfigurationService configurations;
-    private final TransactionTemplate write;
-    private final TransactionTemplate read;
+    private final TransactionTemplate transaction;
 
     public ExperimentUsageService(ExperimentUsageRepository usages, ExperimentAssignmentRepository assignments,
             ExperimentConfigurationService configurations, PlatformTransactionManager transactions) {
         this.usages = usages;
         this.assignments = assignments;
         this.configurations = configurations;
-        this.write = new TransactionTemplate(transactions);
-        this.write.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.write.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        this.read = new TransactionTemplate(transactions);
-        this.read.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.read.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.transaction = new TransactionTemplate(transactions);
+        this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public ExperimentUsageReceipt record(AuthorizedCall call, RecordExperimentUsageRequest request) {
         RequestFacts facts = requestFacts(call, request);
         try {
-            write.executeWithoutResult(status -> save(call, facts));
+            ExperimentUsageReceipt receipt = transaction.execute(status -> save(facts));
+            if (receipt == null) {
+                throw unconfirmed();
+            }
+            return receipt;
         } catch (DataAccessException | TransactionException failure) {
-            return readBackOrUnconfirmed(call, facts);
+            throw unconfirmed();
         }
-        return readBackOrUnconfirmed(call, facts);
     }
 
-    private void save(AuthorizedCall call, RequestFacts facts) {
+    private ExperimentUsageReceipt save(RequestFacts facts) {
         var existing = usages.lock(facts.principal(), facts.key().experimentId(), facts.attemptId());
         Expected expected = derive(facts, existing);
         Snapshot snapshot = snapshot(facts, expected, existing);
         if (existing == null) {
             existing = usages.insertAndLock(snapshot.insert());
         }
-        if (!same(existing, snapshot)) {
-            throw conflict(existing.usageId());
-        }
         storeFeedback(existing, facts);
-    }
-
-    private ExperimentUsageReceipt readBackOrUnconfirmed(AuthorizedCall call, RequestFacts facts) {
-        try {
-            ExperimentUsageReceipt confirmed = read.execute(status -> readBack(call, facts));
-            if (confirmed != null) {
-                return confirmed;
-            }
-        } catch (DataAccessException | TransactionException ignored) {
-            // 读回失败时返回错误，等待调用方确认原使用记录。
-        }
-        throw unconfirmed();
-    }
-
-    private ExperimentUsageReceipt readBack(AuthorizedCall call, RequestFacts facts) {
-        var row = usages.find(facts.principal(), facts.key().experimentId(), facts.attemptId());
-        if (row == null) {
-            return null;
-        }
-        Expected expected;
-        Snapshot snapshot;
-        try {
-            expected = derive(facts, row);
-            snapshot = snapshot(facts, expected, row);
-        } catch (RacingServiceException | ExperimentConfigurationException failure) {
-            return null;
-        }
-        if (!same(row, snapshot)) {
-            return null;
-        }
-        var feedback = usages.findFeedback(row.usageId());
+        var feedback = usages.findFeedback(existing.usageId());
         if (facts.result() != null) {
-            if (feedback == null || !sameJson(parseJson(feedback.resultJson()), facts.result())) {
-                return null;
+            if (feedback == null) {
+                throw unconfirmed();
             }
         }
-        return ExperimentUsageReceipt.newBuilder().setUsageId(row.usageId())
-                .setUsageAttemptId(row.usageAttemptId())
+        return ExperimentUsageReceipt.newBuilder().setUsageId(existing.usageId())
+                .setUsageAttemptId(existing.usageAttemptId())
                 .setFeedbackId(feedback == null ? "" : feedback.feedbackId()).build();
     }
 
@@ -150,12 +116,12 @@ public final class ExperimentUsageService {
     }
 
     private Expected derive(ExperimentBucket.EvaluationKey key) {
-        EvaluationValue assignment = assignments.find(key);
+        EvaluationValue assignment = assignments.lock(key);
         if (assignment == null) {
             var scope = ExperimentScope.newBuilder().setEnvironment(key.environment())
                     .setScopeInstanceId(key.targetScopeInstanceId()).build();
             var experiment = configurations.lockForEvaluation(scope, key.experimentId());
-            assignment = assignments.find(key);
+            assignment = assignments.lock(key);
             if (assignment == null) {
                 if (experiment.getStatus() != ExperimentStatus.ENDED || !experiment.hasFinalRecord()
                         || experiment.getFinalRecord().getValueJson().isBlank()
@@ -211,33 +177,6 @@ public final class ExperimentUsageService {
             throw invalid("未使用安全默认时不能填写原因");
         }
         return new Snapshot(facts, expected, differs);
-    }
-
-    private static boolean same(ExperimentUsageMapper.UsageRow row, Snapshot snapshot) {
-        return row.servicePrincipal().equals(snapshot.facts().principal())
-                && row.environment().equals(snapshot.facts().key().environment())
-                && row.scopeInstanceId().equals(snapshot.facts().key().targetScopeInstanceId())
-                && row.ownerNamespace().equals(snapshot.facts().key().ownerNamespace())
-                && row.ownerKind().equals(snapshot.facts().key().ownerKind())
-                && row.ownerScopeInstanceId().equals(snapshot.facts().key().ownerScopeInstanceId())
-                && row.rootId().equals(snapshot.facts().key().rootId())
-                && row.rootRunId().equals(snapshot.facts().key().rootId())
-                && row.currentRunId().equals(snapshot.facts().currentRunId())
-                && row.callId().equals(snapshot.facts().callId())
-                && row.experimentId().equals(snapshot.facts().key().experimentId())
-                && canonicalUuid(row.usageAttemptId(), "已保存尝试编号").equals(snapshot.facts().attemptId())
-                && Objects.equals(canonicalUuid(row.assignmentId(), "已保存分配编号"), snapshot.expected().assignmentId())
-                && row.sourceKind().equals(snapshot.expected().sourceKind())
-                && Objects.equals(row.configurationVersion(), snapshot.expected().configurationVersion())
-                && row.adoptedValueJson().equals(snapshot.facts().adoptedValueJson())
-                && row.differsFromAssignment() == snapshot.differs()
-                && Objects.equals(row.differenceReason(), snapshot.facts().differenceReason())
-                && row.safetyDefault() == snapshot.facts().safetyDefault()
-                && Objects.equals(row.safetyDefaultReason(), snapshot.facts().safetyDefaultReason())
-                && Objects.equals(row.contentChecksum(), snapshot.facts().contentChecksum())
-                && Objects.equals(row.contentCheckPassed(), snapshot.facts().contentCheckPassed())
-                && Objects.equals(row.contentCheckReason(), snapshot.facts().contentCheckReason())
-                && micros(row.occurredAt()).equals(snapshot.facts().occurredAt());
     }
 
     private RequestFacts requestFacts(AuthorizedCall call, RecordExperimentUsageRequest request) {

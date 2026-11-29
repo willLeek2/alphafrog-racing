@@ -9,7 +9,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import world.willfrog.racing.idl.EvaluateRequest;
 import world.willfrog.racing.idl.EvaluationValue;
 import world.willfrog.racing.idl.ExperimentScope;
+import world.willfrog.racing.idl.ValueSource;
+import world.willfrog.racing.idl.ValueSourceKind;
 import world.willfrog.racing.server.configuration.ExperimentConfigurationService;
+import world.willfrog.racing.server.lane.CallerTraffic;
 import world.willfrog.racing.server.security.AuthorizedCall;
 import world.willfrog.racing.server.security.RacingServiceException;
 
@@ -50,6 +53,14 @@ public final class ExperimentEvaluationService {
                 var experiment = configurations.lockForEvaluation(scope, key.experimentId());
                 existing = assignments.find(key);
                 if (existing != null) return existing;
+                if (!CallerTraffic.allowsNewAssignment(CallerTraffic.isPrimaryEnvironment(call), experiment,
+                        CallerTraffic.creationId(call))) {
+                    return EvaluationValue.newBuilder().setValueJson(request.getOrdinaryDefaultJson())
+                            .setSource(ValueSource.newBuilder().setKind(ValueSourceKind.ORDINARY_DEFAULT)
+                                    .setConfigurationScopeInstanceId(key.targetScopeInstanceId())
+                                    .setBusinessDefaultSourceJson(request.getOrdinaryDefaultSourceJson()))
+                            .build();
+                }
                 var decision = decisions.select(key, experiment, request.getOrdinaryDefaultJson(),
                         request.getOrdinaryDefaultSourceJson());
                 if (!decision.requiresAssignment()) {

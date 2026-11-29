@@ -16,8 +16,8 @@ import world.willfrog.racing.server.configuration.ExperimentConfigurationReposit
 import world.willfrog.racing.server.evaluation.ExperimentAssignmentMapper;
 import world.willfrog.racing.server.evaluation.ExperimentAssignmentMapper.HistoryRow;
 import world.willfrog.racing.server.prompt.PromptRepository;
-import world.willfrog.racing.server.security.DeveloperAuthorization;
 import world.willfrog.racing.server.security.RacingServiceException;
+import world.willfrog.racing.server.security.ServiceAuthorization;
 
 /** 按原实例读取已保存的分配、集合原始定义及明确版本正文。 */
 @Service
@@ -25,14 +25,14 @@ import world.willfrog.racing.server.security.RacingServiceException;
 public class ExperimentHistoryService {
     private static final String ASSIGNMENT_ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
             + "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-    private final DeveloperAuthorization developers;
+    private final ServiceAuthorization authorization;
     private final ExperimentAssignmentMapper assignments;
     private final ExperimentConfigurationRepository configurations;
     private final PromptRepository prompts;
 
-    public ExperimentHistoryService(DeveloperAuthorization developers, ExperimentAssignmentMapper assignments,
+    public ExperimentHistoryService(ServiceAuthorization authorization, ExperimentAssignmentMapper assignments,
             ExperimentConfigurationRepository configurations, PromptRepository prompts) {
-        this.developers = developers;
+        this.authorization = authorization;
         this.assignments = assignments;
         this.configurations = configurations;
         this.prompts = prompts;
@@ -52,7 +52,7 @@ public class ExperimentHistoryService {
         }
         int offset = offset(request.getOffset());
         int limit = limit(request.getLimit());
-        developers.authorize(DeveloperAuthorization.READ_ASSIGNMENT_HISTORY, environment, scopeInstanceId);
+        authorization.authorize("ReadAssignmentHistory", environment, scopeInstanceId);
         AssignmentHistoryPage.Builder page = AssignmentHistoryPage.newBuilder();
         for (HistoryRow row : assignments.listByScope(environment, scopeInstanceId, experimentId, ownerNamespace,
                 ownerKind, ownerScopeInstanceId, rootId, assignmentId, offset, limit)) {
@@ -67,7 +67,7 @@ public class ExperimentHistoryService {
         scopeInstanceId = required(scopeInstanceId, "scope_instance_id");
         promptSetId = required(promptSetId, "prompt_set_id");
         if (version <= 0) throw RacingServiceException.failure("INVALID_ARGUMENT", "集合版本需要是已保存的明确版本");
-        developers.authorize(DeveloperAuthorization.READ_PROMPT_SET_VERSION_HISTORY, environment, scopeInstanceId);
+        authorization.authorize("ReadPromptSetVersionHistory", environment, scopeInstanceId);
         PromptSetVersion stored = prompts.setVersion(PromptSetVersionRef.newBuilder()
                 .setScope(PromptScope.newBuilder().setEnvironment(environment).setScopeInstanceId(scopeInstanceId))
                 .setPromptSetId(promptSetId).setVersion(version).build(), false);
@@ -87,7 +87,7 @@ public class ExperimentHistoryService {
         if (ref.getVersion() <= 0) {
             throw RacingServiceException.failure("INVALID_ARGUMENT", "正文版本需要是已保存的明确版本");
         }
-        developers.authorize(DeveloperAuthorization.READ_PROMPT_VERSION_HISTORY, environment, scopeInstanceId);
+        authorization.authorize("ReadPromptVersionHistory", environment, scopeInstanceId);
         PromptVersion stored = prompts.version(PromptVersionRef.newBuilder()
                 .setScope(PromptScope.newBuilder().setEnvironment(environment).setScopeInstanceId(scopeInstanceId))
                 .setPromptId(promptId).setVersion(ref.getVersion()).build(), false);
