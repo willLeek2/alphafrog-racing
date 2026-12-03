@@ -32,11 +32,14 @@ import world.willfrog.racing.idl.ExperimentRecord;
 import world.willfrog.racing.idl.ExperimentResultAccepted;
 import world.willfrog.racing.idl.ExperimentRecordReply;
 import world.willfrog.racing.idl.ExperimentResultSummary;
+import world.willfrog.racing.idl.ExperimentUsageReceipt;
 import world.willfrog.racing.idl.PromptDetails;
 import world.willfrog.racing.idl.PromptDetailsReply;
 import world.willfrog.racing.idl.PromptLaneOverlay;
 import world.willfrog.racing.idl.PromptLaneOverlayReply;
 import world.willfrog.racing.idl.RacingError;
+import world.willfrog.racing.idl.RecordExperimentUsageReply;
+import world.willfrog.racing.idl.RecordExperimentUsageRequest;
 import world.willfrog.racing.idl.RuntimeIdentity;
 import world.willfrog.racing.idl.SetPromptLaneOverlayRequest;
 import world.willfrog.racing.idl.SummarizeExperimentResultReply;
@@ -330,6 +333,20 @@ class PromptAdminClientTest {
         assertTrue(captured.stdout().contains("ReadAssignmentHistory"));
         assertTrue(captured.stdout().contains("ReadPromptSetVersionHistory"));
         assertTrue(captured.stdout().contains("ReadPromptVersionHistory"));
+        assertTrue(captured.stdout().contains("RecordExperimentUsage"));
+    }
+
+    @Test
+    void recordExperimentUsageIsRegistered(@TempDir Path dir) throws Exception {
+        Path request = dir.resolve("usage.json");
+        JSON.writeValue(request.toFile(), usageRequestMap());
+        Fake fake = new Fake();
+        Captured captured = capture(() -> PromptAdminClient.run(new String[]{
+                "--operation", "RecordExperimentUsage", "--request", request.toString()}, factory(fake)));
+        assertEquals(0, captured.code(), captured.stderr() + captured.stdout());
+        assertEquals("", captured.stderr());
+        assertEquals(List.of("RecordExperimentUsage"), fake.operations);
+        assertEquals(1, fake.opened);
     }
 
     @Test
@@ -452,6 +469,23 @@ class PromptAdminClientTest {
         return request;
     }
 
+    private static Map<String, Object> usageRequestMap() {
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("environment", "beta");
+        target.put("targetScopeInstanceId", "scope-1");
+        target.put("targetRouteTag", "main-beta");
+        target.put("targetDeploymentId", "deploy-1");
+        target.put("expectedTargetGenerationId", "gen-1");
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("context", Map.of("target", target));
+        request.put("experimentId", "exp-1");
+        request.put("usageAttemptId", "attempt-1");
+        request.put("assignmentId", "assign-1");
+        request.put("adoptedValueJson", "\"c16\"");
+        request.put("occurredAt", "2026-12-03T17:00:00Z");
+        return request;
+    }
+
     private static Map<String, Object> summarizeRequestMap() {
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("environment", "beta");
@@ -506,6 +540,12 @@ class PromptAdminClientTest {
                 }
                 return PromptDetailsReply.newBuilder()
                         .setPrompt(PromptDetails.getDefaultInstance())
+                        .setActualTarget(actualFrom(target))
+                        .build();
+            }
+            if (request instanceof RecordExperimentUsageRequest) {
+                return RecordExperimentUsageReply.newBuilder()
+                        .setReceipt(ExperimentUsageReceipt.getDefaultInstance())
                         .setActualTarget(actualFrom(target))
                         .build();
             }

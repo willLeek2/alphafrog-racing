@@ -70,6 +70,7 @@ public final class PromptAdminClient {
             Map.entry("DeletePromptSetVersion", DeletePromptSetVersionRequest.class),
             Map.entry("StoreModelInput", StoreModelInputRequest.class),
             Map.entry("GetModelInput", GetModelInputRequest.class),
+            Map.entry("RecordExperimentUsage", RecordExperimentUsageRequest.class),
             Map.entry("CloseLaneCreation", CloseLaneCreationRequest.class),
             Map.entry("SetPromptLaneOverlay", SetPromptLaneOverlayRequest.class),
             Map.entry("GetPromptLaneOverlay", GetPromptLaneOverlayRequest.class),
