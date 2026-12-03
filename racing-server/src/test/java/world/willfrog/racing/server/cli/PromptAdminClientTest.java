@@ -28,6 +28,9 @@ import org.junit.jupiter.api.io.TempDir;
 import world.willfrog.racing.idl.CorrectExperimentResultReply;
 import world.willfrog.racing.idl.CreatePromptRequest;
 import world.willfrog.racing.idl.DeleteExperimentResultReply;
+import world.willfrog.racing.idl.EvaluateReply;
+import world.willfrog.racing.idl.EvaluateRequest;
+import world.willfrog.racing.idl.EvaluationValue;
 import world.willfrog.racing.idl.ExperimentRecord;
 import world.willfrog.racing.idl.ExperimentResultAccepted;
 import world.willfrog.racing.idl.ExperimentRecordReply;
@@ -334,6 +337,7 @@ class PromptAdminClientTest {
         assertTrue(captured.stdout().contains("ReadPromptSetVersionHistory"));
         assertTrue(captured.stdout().contains("ReadPromptVersionHistory"));
         assertTrue(captured.stdout().contains("RecordExperimentUsage"));
+        assertTrue(captured.stdout().contains("Evaluate"));
     }
 
     @Test
@@ -346,6 +350,19 @@ class PromptAdminClientTest {
         assertEquals(0, captured.code(), captured.stderr() + captured.stdout());
         assertEquals("", captured.stderr());
         assertEquals(List.of("RecordExperimentUsage"), fake.operations);
+        assertEquals(1, fake.opened);
+    }
+
+    @Test
+    void evaluateIsRegistered(@TempDir Path dir) throws Exception {
+        Path request = dir.resolve("evaluate.json");
+        JSON.writeValue(request.toFile(), evaluateRequestMap());
+        Fake fake = new Fake();
+        Captured captured = capture(() -> PromptAdminClient.run(new String[]{
+                "--operation", "Evaluate", "--request", request.toString()}, factory(fake)));
+        assertEquals(0, captured.code(), captured.stderr() + captured.stdout());
+        assertEquals("", captured.stderr());
+        assertEquals(List.of("Evaluate"), fake.operations);
         assertEquals(1, fake.opened);
     }
 
@@ -469,6 +486,21 @@ class PromptAdminClientTest {
         return request;
     }
 
+    private static Map<String, Object> evaluateRequestMap() {
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("environment", "beta");
+        target.put("targetScopeInstanceId", "scope-1");
+        target.put("targetRouteTag", "main-beta");
+        target.put("targetDeploymentId", "deploy-1");
+        target.put("expectedTargetGenerationId", "gen-1");
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("context", Map.of("target", target));
+        request.put("experimentId", "exp-1");
+        request.put("ordinaryDefaultJson", "\"0\"");
+        request.put("ordinaryDefaultSourceJson", "{}");
+        return request;
+    }
+
     private static Map<String, Object> usageRequestMap() {
         Map<String, Object> target = new LinkedHashMap<>();
         target.put("environment", "beta");
@@ -541,6 +573,11 @@ class PromptAdminClientTest {
                 return PromptDetailsReply.newBuilder()
                         .setPrompt(PromptDetails.getDefaultInstance())
                         .setActualTarget(actualFrom(target))
+                        .build();
+            }
+            if (request instanceof EvaluateRequest) {
+                return EvaluateReply.newBuilder()
+                        .setValue(EvaluationValue.getDefaultInstance())
                         .build();
             }
             if (request instanceof RecordExperimentUsageRequest) {
