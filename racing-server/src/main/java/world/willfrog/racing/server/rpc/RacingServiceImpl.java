@@ -11,7 +11,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
 import world.willfrog.racing.server.evaluation.ExperimentEvaluationService;
 import world.willfrog.racing.server.history.ExperimentHistoryService;
-import world.willfrog.racing.server.input.ModelInputService;
 import world.willfrog.racing.server.lane.LaneCreationService;
 import world.willfrog.racing.server.result.ExperimentResultService;
 import world.willfrog.racing.server.usage.ExperimentUsageService;
@@ -29,7 +28,6 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
 
     private final ObjectProvider<ExperimentEvaluationService> evaluations;
     private final ObjectProvider<ExperimentConfigurationService> configurations;
-    private final ObjectProvider<ModelInputService> modelInputs;
 
     private final ObjectProvider<PromptManagementService> promptManagement;
     private final ObjectProvider<PromptReadService> promptReads;
@@ -44,7 +42,6 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
     public RacingServiceImpl(ServiceAuthorization authorization,
             ObjectProvider<ExperimentEvaluationService> evaluations,
             ObjectProvider<ExperimentConfigurationService> configurations,
-            ObjectProvider<ModelInputService> modelInputs,
             ObjectProvider<PromptManagementService> promptManagement,
             ObjectProvider<PromptReadService> promptReads,
             ObjectProvider<PromptSetService> promptSets,
@@ -57,7 +54,6 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
         this.authorization = authorization;
         this.evaluations = evaluations;
         this.configurations = configurations;
-        this.modelInputs = modelInputs;
         this.promptManagement = promptManagement;
         this.promptReads = promptReads;
         this.promptSets = promptSets;
@@ -67,31 +63,6 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
         this.results = results;
         this.usages = usages;
         this.laneCreations = laneCreations;
-    }
-
-    /** 输入服务的事务代理提交成功后才会返回，入口据此封装保存回执。 */
-    @Override
-    public StoreModelInputReply storeModelInput(StoreModelInputRequest request) {
-        var reply = StoreModelInputReply.newBuilder();
-        try {
-            if (request == null || !request.hasContext()) {
-                throw RacingServiceException.failure("INVALID_ARGUMENT", "模型输入保存请求缺少运行上下文");
-            }
-            var call = authorization.authorize("StoreModelInput", request.getContext());
-            reply.setActualTarget(call.actualTarget());
-            var service = modelInputs.getIfAvailable();
-            if (service == null) {
-                throw RacingServiceException.failure("SCOPE_UNAVAILABLE", "模型输入保存服务尚未配置");
-            }
-            return reply.setStored(service.store(call, request)).build();
-        } catch (RacingServiceException failure) {
-            return reply.setError(failure.error()).build();
-        } catch (PromptBusinessException failure) {
-            return reply.setError(failure.error()).build();
-        } catch (DataAccessException | TransactionException failure) {
-            return reply.setError(RacingError.newBuilder().setCode("INPUT_STORE_UNCONFIRMED")
-                    .setMessage("模型输入尚未确认保存，请使用原尝试编号重试")).build();
-        }
     }
 
     @Override
@@ -975,21 +946,6 @@ public final class RacingServiceImpl extends RacingServiceImplBase {
         } catch (DataAccessException | TransactionException failure) {
             return reply.setError(RacingError.newBuilder().setCode("PERSISTENCE_UNCONFIRMED")
                     .setMessage("提示词操作尚未确认，请重新查询当前状态")).build();
-        }
-    }
-
-    @Override
-    public GetModelInputReply getModelInput(GetModelInputRequest request) {
-        var reply = GetModelInputReply.newBuilder();
-        try {
-            if (request == null || !request.hasContext()) {
-                throw RacingServiceException.failure("INVALID_ARGUMENT", "模型输入查询请求缺少运行上下文");
-            }
-            var call = authorization.authorize("GetModelInput", request.getContext());
-            reply.setActualTarget(call.actualTarget());
-            throw RacingServiceException.failure("FORBIDDEN", "模型输入历史读取尚未开放独立授权");
-        } catch (RacingServiceException failure) {
-            return reply.setError(failure.error()).build();
         }
     }
 

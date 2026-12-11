@@ -35,7 +35,7 @@ public final class ServiceAuthorization {
     /**
      * RUNTIME：ConfirmRuntimeContext、Evaluate、RecordExperimentUsage、
      * ResolvePromptSelection、GetPromptSelection、ReadPromptVersions、
-     * ReadPromptSetVersion、GetPromptSetDefault、StoreModelInput；以及 PingRacing。
+     * ReadPromptSetVersion、GetPromptSetDefault；以及 PingRacing。
      */
     private static final Set<String> RUNTIME_ACTIONS = Set.of(
             "ConfirmRuntimeContext",
@@ -45,8 +45,7 @@ public final class ServiceAuthorization {
             "GetPromptSelection",
             "ReadPromptVersions",
             "ReadPromptSetVersion",
-            "GetPromptSetDefault",
-            "StoreModelInput");
+            "GetPromptSetDefault");
 
     /**
      * HISTORY：ReadAssignmentHistory、ReadPromptSetVersionHistory、
@@ -108,7 +107,7 @@ public final class ServiceAuthorization {
             "ReadPromptSetVersion");
 
     private static final Set<String> ROOT_REQUIRED = Set.of(
-            "Evaluate", "RecordExperimentUsage", "ResolvePromptSelection", "GetPromptSelection", "StoreModelInput");
+            "Evaluate", "RecordExperimentUsage", "ResolvePromptSelection", "GetPromptSelection");
     private static final ObjectMapper JSON = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -215,7 +214,7 @@ public final class ServiceAuthorization {
     }
 
     private static void requireAllowed(Role role, String action) {
-        if ("GetModelInput".equals(action) || !allowed(role, action)) {
+        if (!allowed(role, action)) {
             throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该动作的权限");
         }
     }

@@ -58,7 +58,7 @@ class RacingServiceImplTest {
     void setUp() {
         authorization = new ServiceAuthorization(properties(grantsJson()));
         rpc = new RacingServiceImpl(authorization, none(), none(), none(), none(), none(), none(), none(),
-                none(), none(), none(), none(), none());
+                none(), none(), none(), none());
     }
 
     @AfterEach
