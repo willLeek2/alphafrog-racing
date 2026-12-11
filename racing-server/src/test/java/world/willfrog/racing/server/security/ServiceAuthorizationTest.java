@@ -66,6 +66,23 @@ class ServiceAuthorizationTest {
     }
 
     @Test
+    void runtimeCanGetPromptSetDefault() {
+        attach("runtime-key", RUNTIME_TOKEN);
+        AuthorizedCall call = authorization.authorize("GetPromptSetDefault",
+                context(target(GENERATION_A, "deploy-1"), null, ""));
+        assertEquals("alphafrog.agent", call.principal());
+    }
+
+    @Test
+    void historyGetPromptSetDefaultIsForbidden() {
+        attach("history-key", HISTORY_TOKEN);
+        RacingServiceException failure = assertThrows(RacingServiceException.class,
+                () -> authorization.authorize("GetPromptSetDefault",
+                        context(target(GENERATION_A, "deploy-1"), null, "")));
+        assertEquals("FORBIDDEN", failure.error().getCode());
+    }
+
+    @Test
     void runtimeCloseLaneCreationIsForbidden() {
         attach("runtime-key", RUNTIME_TOKEN);
         RacingServiceException failure = assertThrows(RacingServiceException.class,
