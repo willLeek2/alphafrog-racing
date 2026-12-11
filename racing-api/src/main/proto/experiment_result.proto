@@ -5,7 +5,7 @@ package world.willfrog.racing.idl;
 
 import "common.proto";
 
-// 按开发者授权及原实例编号查询实际使用与调用；分配历史和完整模型输入通过各自接口读取。
+// 按开发者授权及原实例编号查询实际使用与调用；分配历史通过历史接口读取。
 message QueryExperimentResultRequest {
   string environment = 1;
   string scope_instance_id = 2;

@@ -10,7 +10,7 @@ import world.willfrog.racing.idl.*;
 import world.willfrog.racing.server.security.AuthorizedCall;
 
 /**
- * 核对模型输入声称使用的版本与原根选择；仅在本次保存内复用已核对记录。
+ * 核对提示指令来源版本与原根选择；仅在本次保存内复用已核对记录。
  */
 @Service
 @Transactional(readOnly = true)

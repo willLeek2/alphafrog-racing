@@ -35,7 +35,7 @@ public final class ServiceAuthorization {
     /**
      * RUNTIME：ConfirmRuntimeContext、Evaluate、RecordExperimentUsage、
      * ResolvePromptSelection、GetPromptSelection、ReadPromptVersions、
-     * ReadPromptSetVersion、StoreModelInput；以及 PingRacing。
+     * ReadPromptSetVersion、GetPromptSetDefault；以及 PingRacing。
      */
     private static final Set<String> RUNTIME_ACTIONS = Set.of(
             "ConfirmRuntimeContext",
@@ -45,7 +45,7 @@ public final class ServiceAuthorization {
             "GetPromptSelection",
             "ReadPromptVersions",
             "ReadPromptSetVersion",
-            "StoreModelInput");
+            "GetPromptSetDefault");
 
     /**
      * HISTORY：ReadAssignmentHistory、ReadPromptSetVersionHistory、
@@ -62,7 +62,7 @@ public final class ServiceAuthorization {
     /**
      * ADMIN：提示词与集合维护、默认指针、覆盖读写、关闭泳道创建编号、
      * 实验配置 CRUD 与启停结束、结果补充/修正/删除；同时可调用 HISTORY 与
-     * ReadPromptVersions / ReadPromptSetVersion；以及 PingRacing。
+     * ReadPromptVersions / ReadPromptSetVersion / GetPromptSetDefault；以及 PingRacing。
      */
     private static final Set<String> ADMIN_OWN_ACTIONS = Set.of(
             "CreatePrompt",
@@ -107,7 +107,7 @@ public final class ServiceAuthorization {
             "ReadPromptSetVersion");
 
     private static final Set<String> ROOT_REQUIRED = Set.of(
-            "Evaluate", "RecordExperimentUsage", "ResolvePromptSelection", "GetPromptSelection", "StoreModelInput");
+            "Evaluate", "RecordExperimentUsage", "ResolvePromptSelection", "GetPromptSelection");
     private static final ObjectMapper JSON = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -214,7 +214,7 @@ public final class ServiceAuthorization {
     }
 
     private static void requireAllowed(Role role, String action) {
-        if ("GetModelInput".equals(action) || !allowed(role, action)) {
+        if (!allowed(role, action)) {
             throw RacingServiceException.failure("FORBIDDEN", "执行服务没有该动作的权限");
         }
     }

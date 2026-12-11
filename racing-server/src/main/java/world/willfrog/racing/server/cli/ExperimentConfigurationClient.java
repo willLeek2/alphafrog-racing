@@ -13,6 +13,7 @@ import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;
 import org.apache.dubbo.config.bootstrap.DubboBootstrap;
 import org.apache.dubbo.rpc.RpcContext;
+import world.willfrog.alphafrogmicro.common.lane.LaneContext;
 import world.willfrog.racing.idl.CreateExperimentRequest;
 import world.willfrog.racing.idl.EndExperimentRequest;
 import world.willfrog.racing.idl.ExperimentMutationRequest;
@@ -106,10 +107,17 @@ public final class ExperimentConfigurationClient {
             setAttachment(KEY_ID, keyId);
             setAttachment(TOKEN, token);
             String route = target.getTargetRouteTag();
-            boolean tagged = !route.isBlank() && !"main-beta".equals(route);
-            setAttachment(CommonConstants.TAG_KEY, tagged ? route : null);
-            setAttachment(FORCE_TAG, tagged ? "true" : null);
-            Message reply = invoke(action, request, reference.get());
+            String previousScope = LaneContext.trafficScopeId();
+            Message reply;
+            try {
+                LaneContext.setTrafficScopeId(route);
+                String official = LaneContext.officialDubboTag();
+                setAttachment(CommonConstants.TAG_KEY, official);
+                setAttachment(FORCE_TAG, official == null ? null : "true");
+                reply = invoke(action, request, reference.get());
+            } finally {
+                LaneContext.restore(previousScope);
+            }
             var errorField = reply.getDescriptorForType().findFieldByName("error");
             if (reply.hasField(errorField)) {
                 System.out.println("RACING_EXPERIMENT_ERROR=" + JsonFormat.printer()

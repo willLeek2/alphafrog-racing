@@ -53,7 +53,7 @@ class ServiceAuthorizationTest {
     @Test
     void mismatchedDeploymentIsNotScopeMismatch() {
         attach("runtime-key", RUNTIME_TOKEN);
-        AuthorizedCall call = authorization.authorize("StoreModelInput",
+        AuthorizedCall call = authorization.authorize("RecordExperimentUsage",
                 context(target(GENERATION_A, "deploy-other"), root(), GENERATION_A));
         assertEquals("platform-1", call.actualTarget().getScopeInstanceId());
     }
@@ -63,6 +63,23 @@ class ServiceAuthorizationTest {
         attach("runtime-key", RUNTIME_TOKEN);
         AuthorizedCall call = authorization.authorize("Evaluate", context(target(GENERATION_A, "deploy-1"), root(), ""));
         assertEquals("alphafrog.agent", call.principal());
+    }
+
+    @Test
+    void runtimeCanGetPromptSetDefault() {
+        attach("runtime-key", RUNTIME_TOKEN);
+        AuthorizedCall call = authorization.authorize("GetPromptSetDefault",
+                context(target(GENERATION_A, "deploy-1"), null, ""));
+        assertEquals("alphafrog.agent", call.principal());
+    }
+
+    @Test
+    void historyGetPromptSetDefaultIsForbidden() {
+        attach("history-key", HISTORY_TOKEN);
+        RacingServiceException failure = assertThrows(RacingServiceException.class,
+                () -> authorization.authorize("GetPromptSetDefault",
+                        context(target(GENERATION_A, "deploy-1"), null, "")));
+        assertEquals("FORBIDDEN", failure.error().getCode());
     }
 
     @Test
@@ -133,14 +150,6 @@ class ServiceAuthorizationTest {
         attach("history-key", HISTORY_TOKEN);
         RacingServiceException failure = assertThrows(RacingServiceException.class,
                 () -> authorization.authorize("DeleteExperimentResult", "beta", "platform-1"));
-        assertEquals("FORBIDDEN", failure.error().getCode());
-    }
-
-    @Test
-    void getModelInputIsForbiddenForAdmin() {
-        attach("admin-key", ADMIN_TOKEN);
-        RacingServiceException failure = assertThrows(RacingServiceException.class,
-                () -> authorization.authorize("GetModelInput", context(target(GENERATION_A, "deploy-1"), root(), "")));
         assertEquals("FORBIDDEN", failure.error().getCode());
     }
 

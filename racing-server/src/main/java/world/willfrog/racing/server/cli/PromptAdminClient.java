@@ -31,6 +31,7 @@ import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;
 import org.apache.dubbo.config.bootstrap.DubboBootstrap;
 import org.apache.dubbo.rpc.RpcContext;
+import world.willfrog.alphafrogmicro.common.lane.LaneContext;
 import world.willfrog.racing.idl.*;
 
 /** 管理命令使用生成的远程接口。单条模式每次启动执行一条；批次模式同一次启动按顺序执行多条。凭据只从进程环境放入调用附件。 */
@@ -68,8 +69,6 @@ public final class PromptAdminClient {
             Map.entry("ListPromptReferences", ListPromptReferencesRequest.class),
             Map.entry("DeletePromptVersion", DeletePromptVersionRequest.class),
             Map.entry("DeletePromptSetVersion", DeletePromptSetVersionRequest.class),
-            Map.entry("StoreModelInput", StoreModelInputRequest.class),
-            Map.entry("GetModelInput", GetModelInputRequest.class),
             Map.entry("RecordExperimentUsage", RecordExperimentUsageRequest.class),
             Map.entry("Evaluate", EvaluateRequest.class),
             Map.entry("CloseLaneCreation", CloseLaneCreationRequest.class),
@@ -612,14 +611,21 @@ public final class PromptAdminClient {
                 lookupFailure = error;
                 throw error;
             }
-            attachment(KEY_ATTACHMENT, key);
-            attachment(TOKEN_ATTACHMENT, token);
             String tag = target.getTargetRouteTag();
-            attachment(CommonConstants.TAG_KEY, tag.isBlank() ? null : tag);
-            attachment(FORCE_TAG, tag.isBlank() ? null : "true");
-            String methodName = Character.toLowerCase(operation.charAt(0)) + operation.substring(1);
-            Method method = RacingService.class.getMethod(methodName, type);
-            return (Message) method.invoke(service, request);
+            String previousScope = LaneContext.trafficScopeId();
+            try {
+                LaneContext.setTrafficScopeId(tag);
+                attachment(KEY_ATTACHMENT, key);
+                attachment(TOKEN_ATTACHMENT, token);
+                String official = LaneContext.officialDubboTag();
+                attachment(CommonConstants.TAG_KEY, official);
+                attachment(FORCE_TAG, official == null ? null : "true");
+                String methodName = Character.toLowerCase(operation.charAt(0)) + operation.substring(1);
+                Method method = RacingService.class.getMethod(methodName, type);
+                return (Message) method.invoke(service, request);
+            } finally {
+                LaneContext.restore(previousScope);
+            }
         }
 
         @Override

@@ -10,6 +10,7 @@ import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;
 import org.apache.dubbo.config.bootstrap.DubboBootstrap;
 import org.apache.dubbo.rpc.RpcContext;
+import world.willfrog.alphafrogmicro.common.lane.LaneContext;
 import world.willfrog.racing.idl.PingRacingReply;
 import world.willfrog.racing.idl.PingRacingRequest;
 import world.willfrog.racing.idl.RacingService;
@@ -90,13 +91,24 @@ public final class RpcSmokeClient {
 
             bootstrap = DubboBootstrap.getInstance().application(application).registry(registry).reference(reference);
             bootstrap.start();
-            RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.KEY_ID_ATTACHMENT, keyId);
-            RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.TOKEN_ATTACHMENT, token);
-            if (lane != null && !lane.isBlank()) {
-                RpcContext.getClientAttachment().setAttachment(CommonConstants.TAG_KEY, lane);
-                RpcContext.getClientAttachment().setAttachment("dubbo.force.tag", "true");
+            String previousScope = LaneContext.trafficScopeId();
+            PingRacingReply reply;
+            try {
+                LaneContext.setTrafficScopeId(lane);
+                RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.KEY_ID_ATTACHMENT, keyId);
+                RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.TOKEN_ATTACHMENT, token);
+                String official = LaneContext.officialDubboTag();
+                if (official == null) {
+                    RpcContext.getClientAttachment().removeAttachment(CommonConstants.TAG_KEY);
+                    RpcContext.getClientAttachment().removeAttachment("dubbo.force.tag");
+                } else {
+                    RpcContext.getClientAttachment().setAttachment(CommonConstants.TAG_KEY, official);
+                    RpcContext.getClientAttachment().setAttachment("dubbo.force.tag", "true");
+                }
+                reply = reference.get().pingRacing(PingRacingRequest.getDefaultInstance());
+            } finally {
+                LaneContext.restore(previousScope);
             }
-            PingRacingReply reply = reference.get().pingRacing(PingRacingRequest.getDefaultInstance());
             boolean matches = reply.hasActualTarget()
                     && !reply.hasError()
                     && matches(options.get("--expected-scope-id"),
