@@ -98,7 +98,10 @@ public final class RpcSmokeClient {
                 RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.KEY_ID_ATTACHMENT, keyId);
                 RpcContext.getClientAttachment().setAttachment(ServiceAuthorization.TOKEN_ATTACHMENT, token);
                 String official = LaneContext.officialDubboTag();
-                if (official != null) {
+                if (official == null) {
+                    RpcContext.getClientAttachment().removeAttachment(CommonConstants.TAG_KEY);
+                    RpcContext.getClientAttachment().removeAttachment("dubbo.force.tag");
+                } else {
                     RpcContext.getClientAttachment().setAttachment(CommonConstants.TAG_KEY, official);
                     RpcContext.getClientAttachment().setAttachment("dubbo.force.tag", "true");
                 }
